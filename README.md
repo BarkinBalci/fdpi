@@ -11,8 +11,6 @@
 
 [![CI](https://github.com/BarkinBalci/fdpi/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BarkinBalci/fdpi/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/BarkinBalci/fdpi)](https://github.com/BarkinBalci/fdpi/releases) [![Go version](https://img.shields.io/github/go-mod/go-version/BarkinBalci/fdpi)](go.mod) [![License](https://img.shields.io/github/license/BarkinBalci/fdpi)](LICENSE)
 
-<img alt="fdpi's window: on, with 1284 connections, a site test box, and settings for method, delay, DNS, start at sign-in and update checks" src="docs/images/window-dark.png" width="360">
-
 </div>
 
 ## Features
@@ -45,11 +43,15 @@ gh attestation verify fdpi_0.1.0_windows_amd64.exe --repo BarkinBalci/fdpi
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="33%" align="center">
+      <a href="docs/images/window-dark.png"><img alt="fdpi on, with 1284 connections, a site test box, and settings for method, delay, DNS, start at sign-in and update checks" src="docs/images/window-dark.png"></a>
+      <br>On
+    </td>
+    <td width="33%" align="center">
       <a href="docs/images/site-test.png"><img alt="A site test: blocked without fdpi, and getting through with TLS records, TCP packets and both" src="docs/images/site-test.png"></a>
       <br>Site test
     </td>
-    <td width="50%" align="center">
+    <td width="33%" align="center">
       <a href="docs/images/window-light.png"><img alt="fdpi paused, in the light theme, with a Resume button" src="docs/images/window-light.png"></a>
       <br>Paused, light theme
     </td>
