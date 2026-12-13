@@ -1,43 +1,77 @@
-# fdpi
+<div align="center">
 
-**F**\*\*\* **D**eep **P**acket **I**nspection. Yes, really. 🖕
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <img alt="fdpi" src="docs/images/logo-light.svg" width="240">
+</picture>
 
-fdpi gets you past censorship that blocks sites by reading their name from your connection. It splits that name across packets so the filter can't read it, while the site still gets it fine.
+<p><b>F</b>*** <b>D</b>eep <b>P</b>acket <b>I</b>nspection. Yes, really.</p>
+
+<p>Gets you past censorship that blocks sites by reading their names from your connections.</p>
+
+[![CI](https://github.com/BarkinBalci/fdpi/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BarkinBalci/fdpi/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/BarkinBalci/fdpi)](https://github.com/BarkinBalci/fdpi/releases) [![Go version](https://img.shields.io/github/go-mod/go-version/BarkinBalci/fdpi)](go.mod) [![License](https://img.shields.io/github/license/BarkinBalci/fdpi)](LICENSE)
+
+<img alt="fdpi's window: on, with 1284 connections, a site test box, and settings for method, delay, DNS, start at sign-in and update checks" src="docs/images/window-dark.png" width="360">
+
+</div>
+
+## Features
+
+- Splits the site name across TLS records and TCP packets, so filters can't read it
+- Encrypted DNS, so your provider can't fake answers
+- Test a blocked site and switch to the method that gets through
+- Lives next to the clock and starts at sign-in, with no admin rights
+- Keeps no list of the sites you visit
 
 > [!IMPORTANT]
 > fdpi gets you **to** blocked sites. It doesn't make you **anonymous**: your provider still sees which servers you connect to. For that, use [Tor](https://www.torproject.org/) or a VPN you trust.
 
 ## Install
 
-1. Download `fdpi_<version>_windows_amd64.exe` (or `arm64`) from [Releases](https://github.com/BarkinBalci/fdpi/releases).
-2. Double-click it. If SmartScreen warns, choose **More info → Run anyway** (the exe isn't code-signed).
+1. Download `fdpi_<version>_windows_amd64.exe` (`arm64` for ARM laptops) from [Releases](https://github.com/BarkinBalci/fdpi/releases).
+2. [Verify it](#verify-a-download), if you can.
+3. Double-click it and choose **Yes**. If SmartScreen warns, choose **More info → Run anyway**: the exe isn't code-signed.
 
-No admin rights needed. fdpi starts at sign-in and lives next to the clock. Uninstall it from **Settings → Apps**.
+To update, run a newer exe the same way. To remove fdpi, use **Settings → Apps → Installed apps**.
 
-## Verify a download
+### Verify a download
 
-Releases are built by GitHub Actions from the tagged source and can't be changed after publishing.
+Releases are built by GitHub Actions from the tagged source, and can't be changed after they're published. With the [GitHub CLI](https://cli.github.com/):
 
 ```powershell
 gh attestation verify fdpi_0.1.0_windows_amd64.exe --repo BarkinBalci/fdpi
 ```
 
-## How it works
+## Screenshots
 
-fdpi is a local proxy that Windows sends browser traffic through. It splits the TLS ClientHello (and the HTTP `Host` header) across TLS records and TCP packets, and resolves names over DNS-over-HTTPS. Your encryption is never touched.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/images/site-test.png"><img alt="A site test: blocked without fdpi, and getting through with TLS records, TCP packets and both" src="docs/images/site-test.png"></a>
+      <br>Site test
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/images/window-light.png"><img alt="fdpi paused, in the light theme, with a Resume button" src="docs/images/window-light.png"></a>
+      <br>Paused, light theme
+    </td>
+  </tr>
+</table>
 
-It can't help when a site is blocked by IP address, or when the filter reassembles packets before reading them.
+## Limitations
 
-Visited sites are never written to disk.
+- Windows only, for now.
+- Can't get past blocking by IP address, or filters that reassemble packets before reading them.
+- Only covers apps that use the Windows proxy setting. Browsers do; many games don't.
+- Not code-signed, so SmartScreen warns the first time.
 
-## Build
+## Updates
 
-```powershell
-go test ./...
-go build -trimpath -ldflags "-H=windowsgui" -o fdpi.exe ./cmd/fdpi
-```
+fdpi checks GitHub for a new release once a day and tells you in its window and tray menu. It never downloads or installs anything itself. Turn the check off in Settings.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development and [SECURITY.md](SECURITY.md) to report a vulnerability.
+## Documentation
+
+- [Contributing](CONTRIBUTING.md): local development, how the code is organised, releasing
+- [Security](SECURITY.md): reporting a vulnerability
 
 ## License
 

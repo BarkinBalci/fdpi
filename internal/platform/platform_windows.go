@@ -190,9 +190,17 @@ func ShellOpen(target string) error {
 
 // OpenAppWindow shows url in a plain app-style window (Edge's app mode),
 // falling back to the default browser.
+//
+// The window gets an Edge profile of its own inside fdpi's folder: it opens
+// at fdpi's size instead of whatever size the user's Edge remembers, and
+// the window's history and cookies stay out of their normal browsing.
 func OpenAppWindow(url string) error {
 	if edge := edgePath(); edge != "" {
-		if err := exec.Command(edge, "--app="+url).Start(); err == nil {
+		args := []string{"--app=" + url, "--window-size=480,800", "--no-first-run", "--no-default-browser-check"}
+		if dir, err := DataDir(); err == nil {
+			args = append(args, "--user-data-dir="+filepath.Join(dir, "window"))
+		}
+		if err := exec.Command(edge, args...).Start(); err == nil {
 			return nil
 		}
 	}

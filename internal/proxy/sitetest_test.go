@@ -97,24 +97,11 @@ func TestSplitConnSplitsClientHello(t *testing.T) {
 	}
 }
 
-func TestStatsNewestFirstAndBounded(t *testing.T) {
+func TestStatsCountOnly(t *testing.T) {
 	var s Stats
-	for i := range recentEvents + 10 {
-		var err error
-		if i%2 == 0 {
-			err = errors.New("x")
-		}
-		s.record(string(rune('a'+i%26)), err)
-	}
-	total, failed, recent := s.Snapshot()
-	if total != recentEvents+10 || failed != (recentEvents+10)/2 || len(recent) != recentEvents {
-		t.Fatalf("total=%d failed=%d len=%d", total, failed, len(recent))
-	}
-	if !recent[0].Time.After(recent[len(recent)-1].Time) && recent[0].Time != recent[len(recent)-1].Time {
-		t.Fatal("not newest first")
-	}
-	s.Clear()
-	if _, _, r := s.Snapshot(); len(r) != 0 {
-		t.Fatal("Clear left events")
+	s.record(nil)
+	s.record(errors.New("x"))
+	if total, failed := s.Counts(); total != 2 || failed != 1 {
+		t.Fatalf("total=%d failed=%d", total, failed)
 	}
 }

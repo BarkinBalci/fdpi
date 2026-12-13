@@ -7,6 +7,7 @@ type Callbacks struct {
 	Open        func() // left click, or "Open fdpi"
 	TogglePause func()
 	OpenLog     func()
+	OpenUpdate  func() // the "Update to …" item, shown once SetUpdate is called
 	Quit        func()
 	// SessionEnding runs when Windows signs out or shuts down. fdpi is about
 	// to be stopped; it should put the proxy setting back. It runs on the

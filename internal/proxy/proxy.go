@@ -107,7 +107,7 @@ func (p *Proxy) handleConnect(c net.Conn, br *bufio.Reader, req *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	up, err := p.dial(ctx, req.Host)
 	cancel()
-	p.Stats.record(req.Host, err)
+	p.Stats.record(err)
 	if err != nil {
 		p.logf("CONNECT %s: %v", req.Host, err)
 		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
@@ -150,7 +150,7 @@ func (p *Proxy) handleHTTP(c net.Conn, req *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	up, err := p.dial(ctx, hostport)
 	cancel()
-	p.Stats.record(hostport, err)
+	p.Stats.record(err)
 	if err != nil {
 		p.logf("HTTP %s: %v", hostport, err)
 		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")

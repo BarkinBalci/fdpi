@@ -40,22 +40,24 @@ var staticFiles embed.FS
 
 // State is what the running app reports to the page.
 type State struct {
-	Version   string
-	Paused    bool
-	Mode      string
-	DelayMs   int
-	DoH       string
-	Autostart bool
-	Installed bool
-	Total     uint64
-	Recent    []proxy.Event
+	Version      string
+	Paused       bool
+	Mode         string
+	DelayMs      int
+	DoH          string
+	Autostart    bool
+	UpdateChecks bool
+	Installed    bool
+	Total        uint64
+	Update       string // a newer version, if one is out
 }
 
 // SettingsUpdate is what the settings form sends.
 type SettingsUpdate struct {
-	Mode    string
-	DelayMs int
-	DoH     string
+	Mode         string
+	DelayMs      int
+	DoH          string
+	UpdateChecks bool
 }
 
 // Backend is the running app, as the page sees it.
@@ -65,8 +67,8 @@ type Backend interface {
 	ApplySettings(SettingsUpdate) error
 	SetAutostart(bool) error
 	TestSite(ctx context.Context, host string) []proxy.TestResult
-	ClearRecent()
 	OpenLog() error
+	OpenUpdate() error
 	Quit()
 	Uninstall() error
 }
@@ -136,11 +138,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/x-icon")
-		w.Write(icon.ICO(false))
+		w.Write(icon.ICO())
 	})
 	mux.HandleFunc("GET /icon.png", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
-		w.Write(icon.PNG(64, false))
+		w.Write(icon.PNG(icon.Tray(64, false)))
 	})
 	mux.HandleFunc("GET /open", s.handleOpen)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -154,9 +156,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /status", s.part(func(r *http.Request) (templ.Component, error) {
 		return views.StatusCard(s.status()), nil
 	}))
-	mux.HandleFunc("GET /recent", s.part(func(r *http.Request) (templ.Component, error) {
-		return views.RecentList(s.recent()), nil
-	}))
 	mux.HandleFunc("POST /pause", s.part(func(r *http.Request) (templ.Component, error) {
 		if err := s.b.SetPaused(r.FormValue("paused") == "true"); err != nil {
 			return nil, err
@@ -166,9 +165,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings", s.part(s.handleSettings))
 	mux.HandleFunc("POST /test", s.part(s.handleTest))
 	mux.HandleFunc("POST /mode", s.part(s.handleUseMode))
-	mux.HandleFunc("POST /recent/clear", s.part(func(r *http.Request) (templ.Component, error) {
-		s.b.ClearRecent()
-		return views.RecentList(s.recent()), nil
+	mux.HandleFunc("POST /update", s.part(func(r *http.Request) (templ.Component, error) {
+		return templ.NopComponent, s.b.OpenUpdate()
 	}))
 	mux.HandleFunc("POST /log", s.part(func(r *http.Request) (templ.Component, error) {
 		return templ.NopComponent, s.b.OpenLog()
@@ -285,58 +283,48 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 func (s *Server) page() views.Page {
 	st := s.b.State()
-	return views.Page{
-		Version:  st.Version,
-		Status:   views.Status{Paused: st.Paused, Total: st.Total},
-		Settings: settingsView(st),
-		Recent:   recentView(st.Recent),
-	}
+	return views.Page{Version: st.Version, Status: statusView(st), Settings: settingsView(st)}
 }
 
-func (s *Server) status() views.Status {
-	st := s.b.State()
-	return views.Status{Paused: st.Paused, Total: st.Total}
-}
+func (s *Server) status() views.Status { return statusView(s.b.State()) }
 
-func (s *Server) recent() views.Recent { return recentView(s.b.State().Recent) }
+func statusView(st State) views.Status {
+	return views.Status{Paused: st.Paused, Total: st.Total, Update: st.Update}
+}
 
 func settingsView(st State) views.Settings {
-	return views.Settings{Mode: st.Mode, DelayMs: st.DelayMs, DoH: st.DoH, Autostart: st.Autostart, Installed: st.Installed}
+	return views.Settings{Mode: st.Mode, DelayMs: st.DelayMs, DoH: st.DoH, Autostart: st.Autostart,
+		UpdateChecks: st.UpdateChecks, Installed: st.Installed}
 }
 
-func recentView(events []proxy.Event) views.Recent {
-	var r views.Recent
-	for _, e := range events {
-		host := e.Host
-		if h, port, err := net.SplitHostPort(host); err == nil && (port == "443" || port == "80") {
-			host = h
-		}
-		r.Events = append(r.Events, views.Event{Host: host, Time: e.Time.Format("15:04:05"), Failed: e.Err != ""})
-	}
-	return r
-}
-
+// handleSettings saves the settings form whenever a field changes, and
+// shows the form again (with what went wrong, if anything).
 func (s *Server) handleSettings(r *http.Request) (templ.Component, error) {
+	st := s.b.State()
 	doh := r.FormValue("dns")
 	if doh == "custom" {
 		doh = strings.TrimSpace(r.FormValue("dnsCustom"))
+		if doh == "" {
+			doh = st.DoH // "Custom" just picked: wait for an address
+		}
 	}
 	delay, err := strconv.Atoi(r.FormValue("delayMs"))
 	if err != nil {
 		delay = -1 // rejected by validation below, with a clear message
 	}
-	st := s.b.State()
-	err = s.b.ApplySettings(SettingsUpdate{Mode: r.FormValue("mode"), DelayMs: delay, DoH: doh})
+	err = s.b.ApplySettings(SettingsUpdate{Mode: r.FormValue("mode"), DelayMs: delay, DoH: doh,
+		UpdateChecks: r.FormValue("updates") == "on"})
 	if err == nil && st.Installed {
 		if want := r.FormValue("autostart") == "on"; want != st.Autostart {
 			err = s.b.SetAutostart(want)
 		}
 	}
 	v := settingsView(s.b.State())
-	v.Message, v.Failed = "Saved", false
 	if err != nil {
-		v.Message, v.Failed = err.Error(), true
+		v.Err = err.Error()
 	}
+	// "Custom" picked but no address typed yet: keep it selected.
+	v.PickCustom = r.FormValue("dns") == "custom" && views.IsPreset(v.DoH)
 	return views.SettingsForm(v), nil
 }
 
@@ -359,7 +347,7 @@ func (s *Server) handleTest(r *http.Request) (templ.Component, error) {
 // both the results and the settings form.
 func (s *Server) handleUseMode(r *http.Request) (templ.Component, error) {
 	st := s.b.State()
-	if err := s.b.ApplySettings(SettingsUpdate{Mode: r.FormValue("mode"), DelayMs: st.DelayMs, DoH: st.DoH}); err != nil {
+	if err := s.b.ApplySettings(SettingsUpdate{Mode: r.FormValue("mode"), DelayMs: st.DelayMs, DoH: st.DoH, UpdateChecks: st.UpdateChecks}); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()

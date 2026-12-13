@@ -1,4 +1,4 @@
-// Package views holds the control page's templ components and the data
+// Package views holds the control window's templ components and the data
 // they show.
 package views
 
@@ -13,29 +13,30 @@ type Page struct {
 	Version  string
 	Status   Status
 	Settings Settings
-	Recent   Recent
 }
 
 type Status struct {
 	Paused bool
 	Total  uint64
+	Update string // a newer version, if one is out
 }
 
 type Settings struct {
-	Mode      string
-	DelayMs   int
-	DoH       string
-	Autostart bool
-	Installed bool
-	Message   string // shown next to Save: "Saved" or what went wrong
-	Failed    bool
-	OOB       bool // render as an htmx out-of-band swap
+	Mode         string
+	DelayMs      int
+	DoH          string
+	Autostart    bool
+	UpdateChecks bool
+	Installed    bool
+	PickCustom   bool   // "Custom" DNS chosen, address not typed yet
+	Err          string // why the last change wasn't saved
+	OOB          bool   // render as an htmx out-of-band swap
 }
 
 type Results struct {
 	Host    string
 	Rows    []Row
-	Current string // the mode in use
+	Current string // the method in use
 	Err     string
 }
 
@@ -46,31 +47,35 @@ type Row struct {
 	Err  string
 }
 
-type Recent struct {
-	Events []Event
-}
-
-type Event struct {
-	Host   string
-	Time   string
-	Failed bool
-}
-
-// Modes in the order the settings list shows them.
+// Modes in the order the method switch shows them.
 var Modes = []string{"both", "tlsrec", "tcp", "none"}
 
+// ModeLabel is a method's name in the switch.
 func ModeLabel(m string) string {
 	switch m {
 	case "both":
 		return "Both"
 	case "tlsrec":
-		return "TLS records"
+		return "TLS"
 	case "tcp":
-		return "TCP packets"
+		return "TCP"
 	case "none":
 		return "Off"
 	}
 	return m
+}
+
+// modeName is a method's name in test results, where there's more room.
+func modeName(m string) string {
+	switch m {
+	case "tlsrec":
+		return "TLS records"
+	case "tcp":
+		return "TCP packets"
+	case "none":
+		return "No fdpi"
+	}
+	return ModeLabel(m)
 }
 
 type DNSOption struct{ URL, Label string }
@@ -96,6 +101,13 @@ func customDNS(url string) string {
 		return ""
 	}
 	return url
+}
+
+// Tips explain each setting; they show on hover or keyboard focus.
+var tips = map[string]string{
+	"method": "How fdpi splits the site name. If a site stays blocked, try another.",
+	"delay":  "Pause between split packets. Raise it if TCP doesn't work.",
+	"dns":    "Encrypted DNS stops your provider faking answers to block sites.",
 }
 
 func statusTitle(s Status) string {
@@ -128,9 +140,16 @@ func modeVals(m string) string {
 
 func resultText(r Row) string {
 	if r.OK {
-		return "✓ " + strconv.FormatInt(r.Ms, 10) + " ms"
+		return "✓ works"
 	}
 	return "✗ " + r.Err
+}
+
+func resultTime(r Row) string {
+	if !r.OK {
+		return ""
+	}
+	return strconv.FormatInt(r.Ms, 10) + " ms"
 }
 
 // Summary is the one-line verdict above the test results.
@@ -154,7 +173,7 @@ func Summary(r Results) string {
 	case currentOK:
 		return "Blocked, but fdpi gets through."
 	case other != "":
-		return "Blocked. " + ModeLabel(other) + " gets through."
+		return "Blocked. " + modeName(other) + " gets through."
 	}
 	return "Couldn't get through."
 }

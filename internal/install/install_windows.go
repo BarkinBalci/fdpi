@@ -58,7 +58,7 @@ func Install(version string) error {
 	if err := makeWindowless(p.Exe); err != nil {
 		return fmt.Errorf("prepare fdpi.exe: %w", err)
 	}
-	if err := os.WriteFile(p.Icon, icon.ICO(false), 0o644); err != nil {
+	if err := os.WriteFile(p.Icon, icon.ICO(), 0o644); err != nil {
 		return err
 	}
 
@@ -152,14 +152,14 @@ func Uninstall() error {
 	platform.DeleteUserKey(uninstallKey)
 	os.Remove(shortcutPath())
 
-	var lastErr error
 	for range 20 { // files may stay locked for a moment after the app exits
-		if lastErr = os.RemoveAll(p.Dir); lastErr == nil {
+		if os.RemoveAll(p.Dir) == nil {
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return fmt.Errorf("could not delete %s: %w", p.Dir, lastErr)
+	// Still locked, most likely by the fdpi window closing: finish later.
+	return platform.RemoveDirLater(p.Dir)
 }
 
 // UninstallFromTemp copies this exe to the temp folder and runs the

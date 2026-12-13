@@ -16,3 +16,11 @@ document.addEventListener("htmx:sendError", () => {
   main.append(p);
   document.body.replaceChildren(main);
 });
+
+// After Quit or Uninstall the page is replaced by a short message: close
+// the window a moment later.
+document.addEventListener("htmx:afterSwap", (e) => {
+  if (e.detail.target === document.body) {
+    setTimeout(() => window.close(), 1500);
+  }
+});

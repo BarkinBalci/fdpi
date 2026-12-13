@@ -7,26 +7,41 @@ import (
 	"testing"
 )
 
-func TestPNGDecodes(t *testing.T) {
+func TestTrayEye(t *testing.T) {
 	for _, paused := range []bool{false, true} {
-		img, err := png.Decode(bytes.NewReader(PNG(32, paused)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if b := img.Bounds(); b.Dx() != 32 || b.Dy() != 32 {
-			t.Fatalf("size %v", b)
-		}
+		img := Tray(64, paused)
 		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
 			t.Error("corner should be transparent")
 		}
-		if _, _, _, a := img.At(16, 4).RGBA(); a == 0 {
-			t.Error("inside of the circle should be filled")
+		if _, _, _, a := img.At(32, 32).RGBA(); a != 0 {
+			t.Error("the pupil should be cut out")
 		}
+		if _, _, _, a := img.At(20, 26).RGBA(); a == 0 {
+			t.Error("the upper lid should be filled")
+		}
+	}
+	// Active: the halves are pushed apart, so there's a gap on the
+	// midline at the left edge of the upper half.
+	if _, _, _, a := Tray(64, false).At(6, 32).RGBA(); a != 0 {
+		t.Error("split eye should leave a gap where the halves part")
+	}
+}
+
+func TestAppIconTile(t *testing.T) {
+	img := App(64)
+	if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+		t.Error("rounded corner should be transparent")
+	}
+	if c := img.NRGBAAt(32, 4); c != Ink {
+		t.Errorf("tile should be ink, got %v", c)
+	}
+	if c := img.NRGBAAt(32, 32); c != Ink {
+		t.Errorf("pupil should show the ink tile, got %v", c)
 	}
 }
 
 func TestICOStructure(t *testing.T) {
-	b := ICO(false)
+	b := ICO()
 	var hdr [3]uint16
 	binary.Read(bytes.NewReader(b), binary.LittleEndian, &hdr)
 	if hdr[0] != 0 || hdr[1] != 1 || hdr[2] == 0 {
@@ -36,8 +51,11 @@ func TestICOStructure(t *testing.T) {
 		e := b[6+16*i:]
 		size := binary.LittleEndian.Uint32(e[8:])
 		off := binary.LittleEndian.Uint32(e[12:])
-		if int(off+size) > len(b) || !bytes.HasPrefix(b[off:], []byte("\x89PNG")) {
-			t.Fatalf("entry %d does not point at a PNG", i)
+		if int(off+size) > len(b) {
+			t.Fatalf("entry %d out of range", i)
+		}
+		if _, err := png.Decode(bytes.NewReader(b[off : off+size])); err != nil {
+			t.Fatalf("entry %d: %v", i, err)
 		}
 	}
 }

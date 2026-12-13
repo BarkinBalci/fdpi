@@ -88,6 +88,27 @@ func DeleteAfterExit(path string) error {
 	return cmd.Process.Release()
 }
 
+// RemoveDirLater keeps trying to delete dir for about a minute after this
+// process ends, for files another program still has open (such as the fdpi
+// window's Edge profile while that window closes).
+func RemoveDirLater(dir string) error {
+	sys, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(filepath.Join(sys, "cmd.exe"))
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_NO_WINDOW | windows.DETACHED_PROCESS,
+		CmdLine: `/d /c for /l %i in (1,1,30) do @(ping -n 3 127.0.0.1 >nul & rmdir /s /q "` + dir +
+			`" 2>nul & if not exist "` + dir + `" exit /b)`,
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
 // ---- shortcuts (COM IShellLinkW) -------------------------------------------
 
 var procCoCreateInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")

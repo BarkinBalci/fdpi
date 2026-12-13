@@ -15,14 +15,15 @@ import (
 )
 
 type fakeBackend struct {
-	st   State
-	quit bool
+	st         State
+	quit       bool
+	openedNews bool
 }
 
 func (f *fakeBackend) State() State               { return f.st }
 func (f *fakeBackend) SetPaused(p bool) error     { f.st.Paused = p; return nil }
 func (f *fakeBackend) SetAutostart(on bool) error { f.st.Autostart = on; return nil }
-func (f *fakeBackend) ClearRecent()               {}
+func (f *fakeBackend) OpenUpdate() error          { f.openedNews = true; return nil }
 func (f *fakeBackend) OpenLog() error             { return nil }
 func (f *fakeBackend) Quit()                      { f.quit = true }
 func (f *fakeBackend) Uninstall() error           { return nil }
@@ -30,14 +31,14 @@ func (f *fakeBackend) ApplySettings(u SettingsUpdate) error {
 	if u.DelayMs < 0 {
 		return errBad
 	}
-	f.st.Mode, f.st.DelayMs, f.st.DoH = u.Mode, u.DelayMs, u.DoH
+	f.st.Mode, f.st.DelayMs, f.st.DoH, f.st.UpdateChecks = u.Mode, u.DelayMs, u.DoH, u.UpdateChecks
 	return nil
 }
 func (f *fakeBackend) TestSite(context.Context, string) []proxy.TestResult {
 	return []proxy.TestResult{
 		{Mode: "none", Err: "connection reset"},
 		{Mode: "tlsrec", OK: true, Ms: 120},
-		{Mode: "tcp", Err: "timed out"},
+		{Mode: "tcp", Err: "<script>alert(1)</script>"},
 		{Mode: "both", Err: "timed out"},
 	}
 }
@@ -147,10 +148,13 @@ func TestPageAndPause(t *testing.T) {
 	s, b, h := newTest()
 	c := openWindow(t, s, h)
 	page := do(h, req{method: "GET", path: "/", cookie: c}).Body.String()
-	for _, want := range []string{"Test a site", "Settings", "Recent", "/static/vendor/htmx.min.js"} {
+	for _, want := range []string{"Test a site", "Method", "Check for updates", "Start at sign-in", "role=\"tooltip\"", "/static/vendor/htmx.min.js"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+	if strings.Contains(page, "Recent") {
+		t.Error("the window must not list recent sites")
 	}
 	w := do(h, htmxPost("/pause", url.Values{"paused": {"true"}}, c))
 	if w.Code != 200 || !b.st.Paused || !strings.Contains(w.Body.String(), "Resume") {
@@ -184,17 +188,37 @@ func TestCrossSiteRequestsRejected(t *testing.T) {
 func TestSettings(t *testing.T) {
 	s, b, h := newTest()
 	c := openWindow(t, s, h)
-	form := url.Values{"mode": {"tcp"}, "delayMs": {"40"}, "dns": {"custom"}, "dnsCustom": {"https://dns.example/dns-query"}, "autostart": {"on"}}
+	form := url.Values{"mode": {"tcp"}, "delayMs": {"40"}, "dns": {"custom"}, "dnsCustom": {"https://dns.example/dns-query"}, "autostart": {"on"}, "updates": {"on"}}
 	w := do(h, htmxPost("/settings", form, c))
-	if w.Code != 200 || b.st.Mode != "tcp" || b.st.DelayMs != 40 || b.st.DoH != "https://dns.example/dns-query" || !b.st.Autostart {
+	if w.Code != 200 || b.st.Mode != "tcp" || b.st.DelayMs != 40 || b.st.DoH != "https://dns.example/dns-query" || !b.st.Autostart || !b.st.UpdateChecks {
 		t.Fatalf("settings not applied: %+v", b.st)
 	}
-	if !strings.Contains(w.Body.String(), "Saved") {
-		t.Fatal("no confirmation")
+	if strings.Contains(w.Body.String(), `role="alert"`) {
+		t.Fatal("a good change should show no error")
+	}
+	form.Del("updates")
+	do(h, htmxPost("/settings", form, c))
+	if b.st.UpdateChecks {
+		t.Fatal("unticking Check for updates should turn it off")
 	}
 	form.Set("delayMs", "abc")
 	if w := do(h, htmxPost("/settings", form, c)); !strings.Contains(w.Body.String(), "delay must be") {
 		t.Fatal("bad input should explain itself")
+	}
+}
+
+// Picking "Custom" DNS before typing an address must not lose the current
+// server or show an error.
+func TestCustomDNSPending(t *testing.T) {
+	s, b, h := newTest()
+	c := openWindow(t, s, h)
+	form := url.Values{"mode": {"both"}, "delayMs": {"5"}, "dns": {"custom"}, "dnsCustom": {""}}
+	w := do(h, htmxPost("/settings", form, c)).Body.String()
+	if b.st.DoH != "https://1.1.1.1/dns-query" {
+		t.Fatalf("DNS changed to %q", b.st.DoH)
+	}
+	if strings.Contains(w, `role="alert"`) || !strings.Contains(w, `value="custom" selected`) {
+		t.Fatalf("form: %s", w)
 	}
 }
 
@@ -203,7 +227,7 @@ func TestSiteTestAndUse(t *testing.T) {
 	c := openWindow(t, s, h)
 	w := do(h, htmxPost("/test", url.Values{"host": {"https://Blocked.example/page"}}, c))
 	body := w.Body.String()
-	if !strings.Contains(body, "Blocked. TLS records gets through.") || !strings.Contains(body, "/mode") {
+	if !strings.Contains(body, "Blocked. TLS records gets through.") || !strings.Contains(body, "/mode") || strings.Contains(body, "<script>alert") {
 		t.Fatalf("results: %s", body)
 	}
 	w = do(h, htmxPost("/mode", url.Values{"mode": {"tlsrec"}}, c))
@@ -215,13 +239,19 @@ func TestSiteTestAndUse(t *testing.T) {
 	}
 }
 
-func TestEscaping(t *testing.T) {
+func TestUpdateLink(t *testing.T) {
 	s, b, h := newTest()
 	c := openWindow(t, s, h)
-	b.st.Recent = []proxy.Event{{Host: "<script>alert(1)</script>:443"}}
-	body := do(h, req{method: "GET", path: "/recent", cookie: c}).Body.String()
-	if strings.Contains(body, "<script>alert") {
-		t.Fatal("site names must be escaped")
+	if strings.Contains(do(h, req{method: "GET", path: "/status", cookie: c}).Body.String(), "Update available") {
+		t.Fatal("no update yet, nothing to show")
+	}
+	b.st.Update = "0.2.0"
+	if !strings.Contains(do(h, req{method: "GET", path: "/status", cookie: c}).Body.String(), "Update available: 0.2.0") {
+		t.Fatal("update not shown")
+	}
+	do(h, htmxPost("/update", nil, c))
+	if !b.openedNews {
+		t.Fatal("update link didn't open the release")
 	}
 }
 

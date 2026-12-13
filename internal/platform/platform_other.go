@@ -50,6 +50,7 @@ func AttachParentConsole()                     {}
 
 func TerminateProcessesAt(string) int                             { return 0 }
 func StartDetached(string, ...string) error                       { return ErrUnsupported }
+func RemoveDirLater(string) error                                 { return ErrUnsupported }
 func DeleteAfterExit(string) error                                { return ErrUnsupported }
 func CreateShortcut(string, string, string, string, string) error { return ErrUnsupported }
 func StartMenuDir() string                                        { return "" }

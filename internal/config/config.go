@@ -23,6 +23,8 @@ type Config struct {
 	// DoH is the DNS-over-HTTPS URL; empty means the system's DNS.
 	DoH    string `json:"doh"`
 	Paused bool   `json:"paused"`
+	// NoUpdateCheck turns off the daily check for a newer release.
+	NoUpdateCheck bool `json:"noUpdateCheck"`
 
 	ProxyAddr string `json:"proxyAddr"`
 	UIAddr    string `json:"uiAddr"`

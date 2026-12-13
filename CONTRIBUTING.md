@@ -10,7 +10,7 @@ Issues are public. **Don't include details that could put you at risk**, such as
 
 - **Dependencies:** only well-known, maintained ones, preferably from the Go team (`golang.org/x/...`). Ask in an issue before adding one, especially for networking code.
 - **No cgo.** Windows APIs go through `golang.org/x/sys/windows`.
-- **Never write visited sites to disk.** Connection details may only be logged with the `-v` flag.
+- **Keep no list of visited sites**, in memory or on disk. Site names may only be logged with the `-v` flag.
 
 ## Local development
 
@@ -48,9 +48,21 @@ $env:FDPI_HOME = "$PWD\.fdpi-dev"; $env:FDPI_NO_SYSPROXY = "1"; go run ./cmd/fdp
 | `internal/install` | Install, update and uninstall |
 | `internal/platform` | Everything OS-specific: proxy setting, start at sign-in, dialogs, registry, single instance |
 | `internal/config` | The settings file |
-| `internal/icon` | Draws the icon in code |
+| `internal/update` | The daily check for a newer release (tells the user; never downloads) |
+| `internal/icon` | Draws the blind-eye icon in code |
 
 OS-specific code lives in `_windows.go` files, with `_other.go` stubs. Supporting another OS means adding files next to them.
+
+## Screenshots
+
+The README's screenshots are rendered from the real templates and stylesheet:
+
+```powershell
+$env:FDPI_SCREENS = "$PWD\.screens"; go test ./internal/ui -run TestScreens
+& "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" --headless=new --hide-scrollbars --force-device-scale-factor=2 --force-dark-mode --window-size=480,562 --screenshot="$PWD\docs\images\window-dark.png" "file:///$PWD/.screens/on.html"
+```
+
+`paused.html` (light: `--blink-settings=preferredColorScheme=1`, no `--force-dark-mode`) and `test.html` (`--window-size=480,744`) give the other two.
 
 ## Commit messages
 

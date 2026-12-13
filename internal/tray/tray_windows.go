@@ -82,6 +82,7 @@ const (
 	cmdOpen = iota + 1
 	cmdPause
 	cmdLog
+	cmdUpdate
 	cmdQuit
 )
 
@@ -135,6 +136,7 @@ type Tray struct {
 	cb      Callbacks
 	version string
 	paused  atomic.Bool
+	update  atomic.Value // string: a newer version, once one is found
 
 	hwnd           uintptr
 	taskbarCreated uint32
@@ -161,6 +163,9 @@ func (t *Tray) SetPaused(p bool) {
 	<-t.ready
 	procPostMessageW.Call(t.hwnd, wmRefresh, 0, 0)
 }
+
+// SetUpdate adds an "Update to <version>" item to the menu.
+func (t *Tray) SetUpdate(version string) { t.update.Store(version) }
 
 // Close removes the icon and makes Run return.
 func (t *Tray) Close() {
@@ -234,7 +239,7 @@ func (t *Tray) Run() error {
 }
 
 func makeIcon(size int, paused bool) uintptr {
-	png := icon.PNG(size, paused)
+	png := icon.PNG(icon.Tray(size, paused))
 	const iconVersion = 0x00030000
 	h, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&png[0])), uintptr(len(png)),
 		1, iconVersion, uintptr(size), uintptr(size), 0)
@@ -319,6 +324,9 @@ func (t *Tray) showMenu() {
 	add(mfString, cmdOpen, "Open")
 	add(mfString, cmdPause, pause)
 	add(mfString, cmdLog, "Log")
+	if v, _ := t.update.Load().(string); v != "" {
+		add(mfString, cmdUpdate, "Update to "+v+"…")
+	}
 	add(mfSeparator, 0, "")
 	add(mfString, cmdQuit, "Quit")
 	procSetMenuDefaultItem.Call(menu, cmdOpen, 0)
@@ -337,6 +345,8 @@ func (t *Tray) showMenu() {
 		t.run(t.cb.TogglePause)
 	case cmdLog:
 		t.run(t.cb.OpenLog)
+	case cmdUpdate:
+		t.run(t.cb.OpenUpdate)
 	case cmdQuit:
 		t.run(t.cb.Quit)
 	}

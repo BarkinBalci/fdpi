@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/BarkinBalci/fdpi/internal/config"
@@ -17,6 +18,7 @@ import (
 	"github.com/BarkinBalci/fdpi/internal/proxy"
 	"github.com/BarkinBalci/fdpi/internal/tray"
 	"github.com/BarkinBalci/fdpi/internal/ui"
+	"github.com/BarkinBalci/fdpi/internal/update"
 )
 
 type Options struct {
@@ -33,9 +35,10 @@ type App struct {
 	opts  Options
 	paths install.Paths
 
-	proxy *proxy.Proxy
-	ui    *ui.Server
-	tray  *tray.Tray
+	proxy   *proxy.Proxy
+	ui      *ui.Server
+	tray    *tray.Tray
+	updates *update.Checker
 
 	mu      sync.Mutex
 	cfg     config.Config
@@ -100,9 +103,11 @@ func Run(o Options) error {
 		Open:          a.openWindow,
 		TogglePause:   func() { a.SetPaused(!a.isPaused()) },
 		OpenLog:       func() { a.OpenLog() },
+		OpenUpdate:    func() { a.OpenUpdate() },
 		Quit:          a.Quit,
 		SessionEnding: a.sessionEnding,
 	})
+	a.updates = update.NewChecker(o.Version, cfg.ProxyAddr)
 	go a.proxy.Serve(proxyLn)
 	go a.ui.Serve(uiLn)
 
@@ -115,6 +120,12 @@ func Run(o Options) error {
 	if o.Open {
 		go a.openWindow()
 	}
+	ctx, stopUpdates := context.WithCancel(context.Background())
+	defer stopUpdates()
+	go a.updates.Run(ctx, a.updateChecksOn, func(r update.Release) {
+		log.Printf("update available: %s", r.Version)
+		a.tray.SetUpdate(r.Version)
+	})
 	log.Printf("running: proxy on %s, control page on %s", cfg.ProxyAddr, cfg.UIAddr)
 
 	if err := a.tray.Run(); err != nil {
@@ -192,18 +203,22 @@ func (a *App) State() ui.State {
 	a.mu.Lock()
 	cfg := a.cfg
 	a.mu.Unlock()
-	total, _, recent := a.proxy.Stats.Snapshot()
-	return ui.State{
-		Version:   a.opts.Version,
-		Paused:    cfg.Paused,
-		Mode:      cfg.Mode,
-		DelayMs:   cfg.DelayMs,
-		DoH:       cfg.DoH,
-		Autostart: platform.AutostartEnabled(install.AppName),
-		Installed: install.IsInstalledCopy(),
-		Total:     total,
-		Recent:    recent,
+	total, _ := a.proxy.Stats.Counts()
+	st := ui.State{
+		Version:      a.opts.Version,
+		Paused:       cfg.Paused,
+		Mode:         cfg.Mode,
+		DelayMs:      cfg.DelayMs,
+		DoH:          cfg.DoH,
+		Autostart:    platform.AutostartEnabled(install.AppName),
+		UpdateChecks: !cfg.NoUpdateCheck,
+		Installed:    install.IsInstalledCopy(),
+		Total:        total,
 	}
+	if r := a.updates.Latest(); r != nil {
+		st.Update = r.Version
+	}
+	return st
 }
 
 func (a *App) SetPaused(p bool) error {
@@ -229,6 +244,7 @@ func (a *App) ApplySettings(u ui.SettingsUpdate) error {
 	defer a.mu.Unlock()
 	next := a.cfg
 	next.Mode, next.DelayMs, next.DoH = u.Mode, u.DelayMs, u.DoH
+	next.NoUpdateCheck = !u.UpdateChecks
 	if err := next.Validate(); err != nil {
 		return err
 	}
@@ -257,9 +273,23 @@ func (a *App) TestSite(ctx context.Context, host string) []proxy.TestResult {
 	return a.proxy.TestSite(ctx, host)
 }
 
-func (a *App) ClearRecent() { a.proxy.Stats.Clear() }
-
 func (a *App) OpenLog() error { return platform.ShellOpen(a.paths.Log) }
+
+// OpenUpdate opens the newer release's page in the browser. Only links into
+// fdpi's own GitHub releases are ever opened.
+func (a *App) OpenUpdate() error {
+	r := a.updates.Latest()
+	if r == nil || !strings.HasPrefix(r.URL, update.ReleasesPrefix) {
+		return errors.New("no update to open")
+	}
+	return platform.ShellOpen(r.URL)
+}
+
+func (a *App) updateChecksOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.cfg.NoUpdateCheck
+}
 
 func (a *App) Uninstall() error {
 	if !install.IsInstalledCopy() {
