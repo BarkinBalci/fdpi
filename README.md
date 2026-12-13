@@ -43,17 +43,13 @@ gh attestation verify fdpi_0.1.0_windows_amd64.exe --repo BarkinBalci/fdpi
 
 <table>
   <tr>
-    <td width="33%" align="center">
-      <a href="docs/images/window-dark.png"><img alt="fdpi on, with 1284 connections, a site test box, and settings for method, delay, DNS, start at sign-in and update checks" src="docs/images/window-dark.png"></a>
-      <br>On
-    </td>
-    <td width="33%" align="center">
+    <td width="50%" align="center">
       <a href="docs/images/site-test.png"><img alt="A site test: blocked without fdpi, and getting through with TLS records, TCP packets and both" src="docs/images/site-test.png"></a>
-      <br>Site test
+      <br>On: site test
     </td>
-    <td width="33%" align="center">
+    <td width="50%" align="center">
       <a href="docs/images/window-light.png"><img alt="fdpi paused, in the light theme, with a Resume button" src="docs/images/window-light.png"></a>
-      <br>Paused, light theme
+      <br>Paused (light theme)
     </td>
   </tr>
 </table>

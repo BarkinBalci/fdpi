@@ -61,14 +61,14 @@ OS-specific code lives in `_windows.go` files, with `_other.go` stubs. Supportin
 
 ## Screenshots
 
-The README's screenshots are rendered from the real templates and stylesheet:
+The README's two screenshots are rendered from the real templates and stylesheet, at the window's inner size so they match side by side:
 
 ```powershell
 $env:FDPI_SCREENS = "$PWD\.screens"; go test ./internal/ui -run TestScreens
-& "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" --headless=new --hide-scrollbars --force-device-scale-factor=2 --force-dark-mode --window-size=480,562 --screenshot="$PWD\docs\images\window-dark.png" "file:///$PWD/.screens/on.html"
+$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+& $edge --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=480,766 --force-dark-mode --screenshot="$PWD\docs\images\site-test.png" "file:///$PWD/.screens/test.html"
+& $edge --headless=new --hide-scrollbars --force-device-scale-factor=2 --window-size=480,766 --blink-settings=preferredColorScheme=1 --screenshot="$PWD\docs\images\window-light.png" "file:///$PWD/.screens/paused.html"
 ```
-
-`paused.html` (light: `--blink-settings=preferredColorScheme=1`, no `--force-dark-mode`) and `test.html` (`--window-size=480,744`) give the other two.
 
 ## Commit messages
 
