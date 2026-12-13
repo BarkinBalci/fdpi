@@ -1,0 +1,46 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public: leave out anything that could identify you.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in fdpi's window.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2, x64
+  - type: textarea
+    id: test-results
+    attributes:
+      label: Site test results
+      description: What "Test a site" showed.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: Tray icon → Log. Check it for anything private first.
+      render: text

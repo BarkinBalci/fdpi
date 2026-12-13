@@ -1,0 +1,11 @@
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+/.fdpi-dev/
+.DS_Store
+.idea/
+.vscode/
+.claude/
+/.screens/

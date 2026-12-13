@@ -1,0 +1,129 @@
+/* fdpi: ink, paper and one violet. Follows the Windows light/dark setting. */
+:root {
+  color-scheme: light dark;
+  --bg: #F4F3EF;
+  --card: #FFFFFF;
+  --field: #F4F3EF;
+  --line: #E4E2DC;
+  --line2: #D5D2CA;
+  --text: #0E0F12;
+  --muted: #5E616B;
+  --accent: #6A4BF0;
+  --on-accent: #FFFFFF;
+  --eye: #6A4BF0;
+  --off: #8A8D96;
+  --ok: #5A3BE0;
+  --bad: #B42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E0F12;
+    --card: #17181C;
+    --field: #0E0F12;
+    --line: #26282E;
+    --line2: #33363E;
+    --text: #EDEDF0;
+    --muted: #9A9CA5;
+    --accent: #8B6CFF;
+    --on-accent: #0E0F12;
+    --eye: #8B6CFF;
+    --off: #8A8D96;
+    --ok: #A994FF;
+    --bad: #FF7A6B;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+/* fdpi's own window: fill it, with the footer at the bottom edge. */
+main { width: 100%; max-width: 480px; min-height: 100vh; padding: 20px 20px 16px; display: flex; flex-direction: column; gap: 16px; }
+/* A big or maximized window: keep the app a centered panel, not a strip. */
+@media (min-width: 640px) and (min-height: 720px) {
+  body { justify-content: center; }
+  main { min-height: 0; padding: 28px; border: 1px solid var(--line); border-radius: 24px; margin: 24px; }
+  main footer { margin-top: 0; }
+}
+h1 { margin: 0; font: 700 20px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+.grow { flex: 1; min-width: 0; }
+.right { text-align: right; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* the mark */
+.eye .lid { fill: var(--eye); }
+.eye .pupil { fill: var(--card); }
+.eye.paused .lid { fill: var(--off); }
+.top .eye .pupil { fill: var(--bg); }
+
+.top { display: flex; align-items: center; gap: 10px; }
+.wordmark { font: 700 20px/1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.5px; }
+.version { margin-left: auto; font-size: 12px; color: var(--muted); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+
+.status { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; }
+.update { padding: 0; margin-top: 2px; color: var(--accent); font-size: 12px; font-weight: 600; }
+
+input, select, button { font: inherit; color: inherit; }
+input[type=text], input[type=url], input[type=number], select {
+  height: 40px; border-radius: 10px; border: 1px solid var(--line2); background: var(--field); padding: 0 12px; width: 100%;
+}
+button { height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; font-weight: 600; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.small { height: 28px; padding: 0 12px; font-size: 12px; border-radius: 8px; }
+button.link { height: auto; border: 0; padding: 2px 0; font-weight: 400; color: var(--muted); }
+button.link:hover { color: var(--text); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+
+.test { display: flex; gap: 8px; }
+.test input { height: 44px; }
+.test button { height: 44px; padding: 0 18px; }
+
+#results:not(:empty) { margin-top: 12px; }
+.verdict { font-weight: 600; }
+.results { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.results td { height: 36px; padding: 0 4px; border-top: 1px solid var(--line); white-space: nowrap; }
+.results td:nth-child(2) { width: 100%; white-space: normal; }
+
+.settings { display: flex; flex-direction: column; gap: 14px; padding-bottom: 12px; }
+.field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pair { display: flex; gap: 12px; }
+.pair .field { flex: 1; }
+.pair .wide { flex: 2; }
+.label-row { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+
+/* method switch: real radio buttons, drawn as a segmented control */
+.seg { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); }
+.seg label { flex: 1; position: relative; }
+.seg input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.seg span { display: block; height: 34px; line-height: 34px; text-align: center; border-radius: 8px; font-size: 13px; }
+.seg input:checked + span { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.seg input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+#dns-custom { display: none; }
+#settings:has(#dns option[value=custom]:checked) #dns-custom { display: block; }
+
+/* on/off switches: real checkboxes */
+.switch-row { display: flex; align-items: center; justify-content: space-between; min-height: 32px; cursor: pointer; }
+.switch { appearance: none; margin: 0; width: 44px; height: 24px; border-radius: 12px; background: var(--line2); position: relative; cursor: pointer; flex: none; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--card); transition: left .15s; }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { left: 23px; background: var(--on-accent); }
+
+/* ⓘ tips */
+.tip { position: relative; display: inline-flex; }
+.info { width: 22px; height: 22px; padding: 0; border: 0; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); font-weight: 400; }
+.info:hover { color: var(--text); }
+.bubble { display: none; position: absolute; left: -8px; top: 26px; z-index: 2; width: 220px; padding: 8px 10px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 12px; line-height: 1.4; }
+.tip:hover .bubble, .tip:focus-within .bubble { display: block; }
+
+footer { margin-top: auto; display: flex; gap: 16px; font-size: 13px; padding: 0 2px; }
+
+.message { flex: 1; display: grid; place-items: center; color: var(--muted); }

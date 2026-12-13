@@ -1,0 +1,185 @@
+package views
+
+templ document(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<meta name="referrer" content="no-referrer"/>
+			<title>{ title }</title>
+			<link rel="icon" href="/favicon.ico"/>
+			<link rel="stylesheet" href="/static/app.css"/>
+			<script src="/static/vendor/htmx.min.js" defer></script>
+			<script src="/static/app.js" defer></script>
+		</head>
+		<body>
+			{ children... }
+		</body>
+	</html>
+}
+
+// eye is the mark: split while fdpi is on, whole and grey while paused.
+templ eye(paused bool, size string) {
+	<svg class={ "eye", templ.KV("paused", paused) } width={ size } height={ size } viewBox="0 0 64 64" aria-hidden="true">
+		if paused {
+			<path class="lid" d="M5 32 Q32 5 59 32 Q32 59 5 32 Z"></path>
+			<circle class="pupil" cx="32" cy="32" r="10"></circle>
+		} else {
+			<g transform="translate(4 -2.5)">
+				<path class="lid" d="M5 32 Q32 5 59 32 Z"></path>
+				<path class="pupil" d="M22 32 A10 10 0 0 1 42 32 Z"></path>
+			</g>
+			<g transform="translate(-4 2.5)">
+				<path class="lid" d="M5 32 Q32 59 59 32 Z"></path>
+				<path class="pupil" d="M22 32 A10 10 0 0 0 42 32 Z"></path>
+			</g>
+		}
+	</svg>
+}
+
+templ Index(p Page) {
+	@document("fdpi") {
+		<main>
+			<header class="top">
+				@eye(false, "26")
+				<span class="wordmark">fdpi</span>
+				<span class="version">{ p.Version }</span>
+			</header>
+			@StatusCard(p.Status)
+			<section class="card">
+				<form class="test" hx-post="/test" hx-target="#results" hx-swap="outerHTML" hx-disabled-elt="find button">
+					<label for="host" class="sr-only">Site to test</label>
+					<input id="host" name="host" type="text" placeholder="Test a site" required autocomplete="off" spellcheck="false"/>
+					<button class="primary" type="submit">Test</button>
+				</form>
+				@ResultsView(Results{})
+			</section>
+			@SettingsForm(p.Settings)
+			<footer>
+				<button type="button" class="link" hx-post="/log" hx-swap="none">Log</button>
+				<span class="grow"></span>
+				<button type="button" class="link" hx-post="/quit" hx-confirm="Quit fdpi?" hx-target="body">Quit</button>
+				if p.Settings.Installed {
+					<button type="button" class="link danger" hx-post="/uninstall" hx-confirm="Uninstall fdpi?" hx-target="body">Uninstall</button>
+				}
+			</footer>
+		</main>
+	}
+}
+
+templ StatusCard(s Status) {
+	<section id="status" class={ "card", "status", templ.KV("paused", s.Paused) } hx-get="/status" hx-trigger="every 2s" hx-swap="outerHTML">
+		@eye(s.Paused, "40")
+		<div class="grow">
+			<h1>{ statusTitle(s) }</h1>
+			<p class="muted small">{ connections(s.Total) }</p>
+			if s.Update != "" {
+				<button type="button" class="link update" hx-post="/update" hx-swap="none">Update available: { s.Update }</button>
+			}
+		</div>
+		<button type="button" class={ templ.KV("primary", s.Paused) } hx-post="/pause" hx-vals={ pauseVals(s) } hx-target="#status" hx-swap="outerHTML">{ pauseLabel(s) }</button>
+	</section>
+}
+
+templ ResultsView(r Results) {
+	<div id="results">
+		if r.Err != "" {
+			<p class="bad small">{ r.Err }</p>
+		} else if len(r.Rows) > 0 {
+			<p class="verdict">{ Summary(r) }</p>
+			<table class="results">
+				for _, row := range r.Rows {
+					<tr>
+						<td>{ modeName(row.Mode) }</td>
+						<td class={ templ.KV("ok", row.OK), templ.KV("bad", !row.OK) }>{ resultText(row) }</td>
+						<td class="muted small right">{ resultTime(row) }</td>
+						<td class="right">
+							if row.Mode == r.Current {
+								<span class="muted small">current</span>
+							} else if row.OK && row.Mode != "none" {
+								<button type="button" class="small" hx-post="/mode" hx-vals={ modeVals(row.Mode) } hx-target="#results" hx-swap="outerHTML">Use</button>
+							}
+						</td>
+					</tr>
+				}
+			</table>
+		}
+	</div>
+}
+
+// infoLabel is a setting's name with an ⓘ that explains it on hover or
+// keyboard focus.
+templ infoLabel(text, key, forID string) {
+	<div class="label-row">
+		if forID != "" {
+			<label for={ forID }>{ text }</label>
+		} else {
+			<span>{ text }</span>
+		}
+		<span class="tip">
+			<button type="button" class="info" aria-label={ "About " + text } aria-describedby={ "tip-" + key }>
+				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.5v.5"></path></svg>
+			</button>
+			<span role="tooltip" id={ "tip-" + key } class="bubble">{ tips[key] }</span>
+		</span>
+	</div>
+}
+
+templ SettingsForm(s Settings) {
+	<form id="settings" class="card settings" hx-post="/settings" hx-trigger="change" hx-swap="outerHTML" { oobAttrs(s.OOB)... }>
+		<div class="field">
+			@infoLabel("Method", "method", "")
+			<div class="seg" role="radiogroup" aria-label="Method">
+				for _, m := range Modes {
+					<label>
+						<input type="radio" name="mode" value={ m } checked?={ m == s.Mode }/>
+						<span>{ ModeLabel(m) }</span>
+					</label>
+				}
+			</div>
+		</div>
+		<div class="pair">
+			<div class="field">
+				@infoLabel("Delay (ms)", "delay", "delay")
+				<input id="delay" name="delayMs" type="number" min="0" max="1000" value={ s.DelayMs }/>
+			</div>
+			<div class="field wide">
+				@infoLabel("DNS", "dns", "dns")
+				<select id="dns" name="dns">
+					for _, d := range DNSPresets {
+						<option value={ d.URL } selected?={ d.URL == s.DoH && !s.PickCustom }>{ d.Label }</option>
+					}
+					<option value="custom" selected?={ s.PickCustom || !IsPreset(s.DoH) }>Custom</option>
+				</select>
+				<input id="dns-custom" name="dnsCustom" type="url" placeholder="https://…/dns-query" value={ customDNS(s.DoH) } aria-label="Custom DNS-over-HTTPS address"/>
+			</div>
+		</div>
+		if s.Installed {
+			<label class="switch-row">
+				<span>Start at sign-in</span>
+				<input type="checkbox" role="switch" class="switch" name="autostart" checked?={ s.Autostart }/>
+			</label>
+		}
+		<label class="switch-row">
+			<span>Check for updates</span>
+			<input type="checkbox" role="switch" class="switch" name="updates" checked?={ s.UpdateChecks }/>
+		</label>
+		if s.Err != "" {
+			<p class="bad small" role="alert">{ s.Err }</p>
+		}
+	</form>
+}
+
+templ Message(text string) {
+	<main class="message">
+		<p>{ text }</p>
+	</main>
+}
+
+templ Locked() {
+	@document("fdpi") {
+		@Message("Open fdpi from its tray icon.")
+	}
+}
