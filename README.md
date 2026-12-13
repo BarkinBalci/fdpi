@@ -20,7 +20,6 @@
 - Splits the site name across TLS records and TCP packets, so filters can't read it
 - Encrypted DNS, so your provider can't fake answers
 - Test a blocked site and switch to the method that gets through
-- Lives next to the clock and starts at sign-in, with no admin rights
 - Keeps no list of the sites you visit
 
 > [!IMPORTANT]
