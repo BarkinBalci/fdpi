@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Issues are public. Don't include anything that could put you at risk, such as your name, exact location or internet provider. A country or region is usually enough.
+        Issues are public: leave out anything that could identify you.
   - type: textarea
     id: what-happened
     attributes:
@@ -24,7 +24,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Shown next to the name in fdpi's window, or printed by `fdpi version`.
+      description: Shown in fdpi's window.
       placeholder: 0.1.0
     validations:
       required: true
@@ -37,10 +37,10 @@ body:
     id: test-results
     attributes:
       label: Site test results
-      description: If a site doesn't open, what fdpi's "Test a site" showed for each method.
+      description: What "Test a site" showed.
   - type: textarea
     id: logs
     attributes:
       label: Log
-      description: Right-click fdpi's icon → Open log. Check it for anything private before pasting.
+      description: Tray icon → Log. Check it for anything private first.
       render: text

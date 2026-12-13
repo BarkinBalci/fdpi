@@ -12,7 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/BarkinBalci/fdpi/internal/icon"
-	"github.com/BarkinBalci/fdpi/internal/platform"
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -45,7 +45,7 @@ var (
 	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
 )
 
-var sysDLL = platform.SysDLL
+var sysDLL = windows.NewLazySystemDLL
 
 const (
 	wmDestroy     = 0x0002
@@ -245,10 +245,10 @@ func (t *Tray) notify(action uintptr) bool {
 	d := notifyIconData{Wnd: t.hwnd, ID: 1, Flags: nifMessage | nifIcon | nifTip, CallbackMessage: wmTrayIcon}
 	d.Size = uint32(unsafe.Sizeof(d))
 	d.Icon = t.iconActive
-	tip := "fdpi " + t.version + ": active"
+	tip := "fdpi: on"
 	if t.paused.Load() {
 		d.Icon = t.iconPaused
-		tip = "fdpi " + t.version + ": paused"
+		tip = "fdpi: paused"
 	}
 	u, _ := syscall.UTF16FromString(tip)
 	copy(d.Tip[:len(d.Tip)-1], u)
@@ -310,15 +310,15 @@ func (t *Tray) showMenu() {
 		p, _ := syscall.UTF16PtrFromString(text)
 		procAppendMenuW.Call(menu, flags, id, uintptr(unsafe.Pointer(p)))
 	}
-	status, pause := "fdpi is active", "Pause"
+	status, pause := "fdpi: on", "Pause"
 	if t.paused.Load() {
-		status, pause = "fdpi is paused", "Resume"
+		status, pause = "fdpi: paused", "Resume"
 	}
 	add(mfString|mfGrayed, 0, status)
 	add(mfSeparator, 0, "")
-	add(mfString, cmdOpen, "Open fdpi")
+	add(mfString, cmdOpen, "Open")
 	add(mfString, cmdPause, pause)
-	add(mfString, cmdLog, "Open log")
+	add(mfString, cmdLog, "Log")
 	add(mfSeparator, 0, "")
 	add(mfString, cmdQuit, "Quit")
 	procSetMenuDefaultItem.Call(menu, cmdOpen, 0)

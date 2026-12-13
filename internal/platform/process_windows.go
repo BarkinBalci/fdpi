@@ -11,75 +11,56 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
-)
 
-var (
-	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
-
-	ole32                = sysDLL("ole32.dll")
-	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
-	procCoUninitialize   = ole32.NewProc("CoUninitialize")
-	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
+	"golang.org/x/sys/windows"
 )
 
 // TerminateProcessesAt force-stops every process running the exe at path
 // (other than this one) and returns how many it stopped. It is the fallback
 // when asking fdpi to quit nicely didn't work.
 func TerminateProcessesAt(path string) int {
-	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return 0
 	}
-	defer syscall.CloseHandle(snap)
-	const (
-		processTerminate = 0x0001
-		queryLimitedInfo = 0x1000
-		synchronize      = 0x00100000
-		waitMilliseconds = 3000
-	)
+	defer windows.CloseHandle(snap)
 	n := 0
-	var e syscall.ProcessEntry32
+	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
-	for err = syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		if int(e.ProcessID) == os.Getpid() ||
-			!strings.EqualFold(syscall.UTF16ToString(e.ExeFile[:]), filepath.Base(path)) {
+			!strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), filepath.Base(path)) {
 			continue
 		}
-		h, err := syscall.OpenProcess(processTerminate|queryLimitedInfo|synchronize, false, e.ProcessID)
+		h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, e.ProcessID)
 		if err != nil {
 			continue
 		}
-		if strings.EqualFold(imagePath(h), path) && syscall.TerminateProcess(h, 1) == nil {
-			syscall.WaitForSingleObject(h, waitMilliseconds)
+		if strings.EqualFold(imagePath(h), path) && windows.TerminateProcess(h, 1) == nil {
+			windows.WaitForSingleObject(h, 3000)
 			n++
 		}
-		syscall.CloseHandle(h)
+		windows.CloseHandle(h)
 	}
 	return n
 }
 
-func imagePath(h syscall.Handle) string {
-	buf := make([]uint16, 1024)
+func imagePath(h windows.Handle) string {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
 	size := uint32(len(buf))
-	r, _, _ := procQueryFullProcessImageNameW.Call(uintptr(h), 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)))
-	if r == 0 {
+	if windows.QueryFullProcessImageName(h, 0, &buf[0], &size) != nil {
 		return ""
 	}
-	return syscall.UTF16ToString(buf[:size])
+	return windows.UTF16ToString(buf[:size])
 }
 
 // StartDetached starts exe with args as an independent process that keeps
 // running after this one exits, without a console window.
 func StartDetached(exe string, args ...string) error {
-	const (
-		detachedProcess       = 0x00000008
-		createNewProcessGroup = 0x00000200
-		createNoWindow        = 0x08000000
-	)
 	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
-		CreationFlags: detachedProcess | createNewProcessGroup | createNoWindow,
+		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW,
 	}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -90,11 +71,14 @@ func StartDetached(exe string, args ...string) error {
 // DeleteAfterExit removes path a few seconds after this process ends. A
 // running exe can't delete itself, so this hands the job to cmd.exe.
 func DeleteAfterExit(path string) error {
-	const createNoWindow = 0x08000000
-	cmd := exec.Command(filepath.Join(systemDir, "cmd.exe"))
+	sys, err := windows.GetSystemDirectory()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(filepath.Join(sys, "cmd.exe"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
-		CreationFlags: createNoWindow,
+		CreationFlags: windows.CREATE_NO_WINDOW,
 		// Raw command line: cmd.exe doesn't follow Go's argument quoting.
 		CmdLine: `/d /c ping -n 4 127.0.0.1 >nul & del /f /q "` + path + `"`,
 	}
@@ -106,16 +90,12 @@ func DeleteAfterExit(path string) error {
 
 // ---- shortcuts (COM IShellLinkW) -------------------------------------------
 
-type guid struct {
-	d1     uint32
-	d2, d3 uint16
-	d4     [8]byte
-}
+var procCoCreateInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
 
 var (
-	clsidShellLink  = guid{0x00021401, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
-	iidIShellLinkW  = guid{0x000214F9, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
-	iidIPersistFile = guid{0x0000010B, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
+	clsidShellLink  = windows.GUID{Data1: 0x00021401, Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
+	iidIShellLinkW  = windows.GUID{Data1: 0x000214F9, Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
+	iidIPersistFile = windows.GUID{Data1: 0x0000010B, Data4: [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 )
 
 // vtable slots used below
@@ -140,11 +120,11 @@ func comCall(obj unsafe.Pointer, slot int, args ...uintptr) uintptr {
 func CreateShortcut(lnkPath, target, args, iconPath, description string) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	const coinitApartmentThreaded = 0x2
-	if r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded); int32(r) < 0 {
-		return syscall.Errno(r)
+	// S_FALSE means COM was already set up on this thread: fine.
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil && !errors.Is(err, syscall.Errno(windows.S_FALSE)) {
+		return err
 	}
-	defer procCoUninitialize.Call()
+	defer windows.CoUninitialize()
 
 	var link unsafe.Pointer
 	const clsctxInprocServer = 0x1
@@ -166,12 +146,15 @@ func CreateShortcut(lnkPath, target, args, iconPath, description string) error {
 	}
 	defer comCall(file, slotRelease)
 	if r := comCall(file, slotPersistSave, str(lnkPath), 1); int32(r) < 0 {
-		return syscall.Errno(r)
+		return windows.Errno(r)
 	}
 	return nil
 }
 
 // StartMenuDir is the current user's Start menu Programs folder.
 func StartMenuDir() string {
+	if d, err := windows.KnownFolderPath(windows.FOLDERID_Programs, 0); err == nil {
+		return d
+	}
 	return filepath.Join(os.Getenv("APPDATA"), `Microsoft\Windows\Start Menu\Programs`)
 }

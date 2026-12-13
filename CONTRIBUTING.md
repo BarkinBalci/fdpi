@@ -8,18 +8,25 @@ Issues are public. **Don't include details that could put you at risk**, such as
 
 ## Ground rules
 
-- **Standard library only.** fdpi has no third-party dependencies and no `go.sum`, and CI fails if one appears. This keeps the code anyone runs fully auditable. Discuss in an issue first if you think something needs a dependency.
-- **No cgo.** Windows APIs are called through the `syscall` package.
+- **Dependencies:** only well-known, maintained ones, preferably from the Go team (`golang.org/x/...`). Ask in an issue before adding one, especially for networking code.
+- **No cgo.** Windows APIs go through `golang.org/x/sys/windows`.
 - **Never write visited sites to disk.** Connection details may only be logged with the `-v` flag.
 
 ## Local development
 
-You need Go at the version in `go.mod`. Before you push, run the same checks as CI:
+You need Go at the version in `go.mod`. The control page uses [templ](https://templ.guide); after editing a `.templ` file, regenerate:
+
+```powershell
+go tool -modfile=tools/go.mod templ generate
+```
+
+Before you push, run the same checks as CI:
 
 ```powershell
 gofmt -l .
 go vet ./...
 go test ./...
+go tool -modfile=tools/go.mod govulncheck ./...
 ```
 
 To run fdpi without touching a real installation or your proxy setting:
@@ -35,7 +42,8 @@ $env:FDPI_HOME = "$PWD\.fdpi-dev"; $env:FDPI_NO_SYSPROXY = "1"; go run ./cmd/fdp
 | `cmd/fdpi` | Command line, and the double-click installer dialogs |
 | `internal/proxy` | The proxy, the ClientHello splitting, DNS-over-HTTPS and the site tester. No OS-specific code. |
 | `internal/app` | fdpi running in the background: ties the proxy, control page, tray icon and system proxy setting together |
-| `internal/ui` | The control page: local web server and its embedded HTML, CSS and JavaScript |
+| `internal/ui` | The control page: local web server, CSS, and a vendored copy of [htmx](https://htmx.org) |
+| `internal/ui/views` | The page's templ components |
 | `internal/tray` | The icon next to the clock |
 | `internal/install` | Install, update and uninstall |
 | `internal/platform` | Everything OS-specific: proxy setting, start at sign-in, dialogs, registry, single instance |

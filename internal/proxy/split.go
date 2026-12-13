@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"time"
+
+	"golang.org/x/crypto/cryptobyte"
 )
 
 // Mode selects how the first bytes of a connection are disguised.
@@ -103,54 +105,46 @@ func readTLSRecord(r io.Reader) (rec []byte, isTLS bool, err error) {
 // findSNI locates the server name inside a TLS ClientHello record.
 // It returns the hostname's offset within rec and its length.
 func findSNI(rec []byte) (off, length int, err error) {
-	errShort := errors.New("truncated ClientHello")
-	p := recordHeaderLen
-	need := func(n int) bool { return p+n <= len(rec) }
-
-	if !need(4) || rec[p] != handshakeClientHello {
-		return 0, 0, errors.New("not a ClientHello")
+	errMalformed := errors.New("malformed ClientHello")
+	s := cryptobyte.String(rec[recordHeaderLen:])
+	var msgType uint8
+	var hello cryptobyte.String
+	if !s.ReadUint8(&msgType) || msgType != handshakeClientHello || !s.ReadUint24LengthPrefixed(&hello) {
+		return 0, 0, errors.New("not a whole ClientHello")
 	}
-	p += 4      // handshake type + 24-bit length
-	p += 2 + 32 // client_version + random
-	if !need(1) {
-		return 0, 0, errShort
+	var sessionID, suites, compression, exts cryptobyte.String
+	if !hello.Skip(2+32) || // version, random
+		!hello.ReadUint8LengthPrefixed(&sessionID) ||
+		!hello.ReadUint16LengthPrefixed(&suites) ||
+		!hello.ReadUint8LengthPrefixed(&compression) ||
+		!hello.ReadUint16LengthPrefixed(&exts) {
+		return 0, 0, errMalformed
 	}
-	p += 1 + int(rec[p]) // session_id
-	if !need(2) {
-		return 0, 0, errShort
-	}
-	p += 2 + int(binary.BigEndian.Uint16(rec[p:])) // cipher_suites
-	if !need(1) {
-		return 0, 0, errShort
-	}
-	p += 1 + int(rec[p]) // compression_methods
-	if !need(2) {
-		return 0, 0, errShort
-	}
-	extEnd := p + 2 + int(binary.BigEndian.Uint16(rec[p:]))
-	p += 2
-	if extEnd > len(rec) {
-		return 0, 0, errShort
-	}
-	for p+4 <= extEnd {
-		typ := binary.BigEndian.Uint16(rec[p:])
-		l := int(binary.BigEndian.Uint16(rec[p+2:]))
-		p += 4
-		if p+l > extEnd {
-			return 0, 0, errShort
+	for !exts.Empty() {
+		var typ uint16
+		var data cryptobyte.String
+		if !exts.ReadUint16(&typ) || !exts.ReadUint16LengthPrefixed(&data) {
+			return 0, 0, errMalformed
 		}
-		if typ == extServerName {
-			// server_name_list length(2), name_type(1), host_name length(2), host_name
-			if l < 5 || rec[p+2] != 0 {
-				return 0, 0, errors.New("malformed SNI")
-			}
-			nl := int(binary.BigEndian.Uint16(rec[p+3:]))
-			if 5+nl > l {
-				return 0, 0, errShort
-			}
-			return p + 5, nl, nil
+		if typ != extServerName {
+			continue
 		}
-		p += l
+		var names cryptobyte.String
+		if !data.ReadUint16LengthPrefixed(&names) {
+			return 0, 0, errMalformed
+		}
+		for !names.Empty() {
+			var nameType uint8
+			var name cryptobyte.String
+			if !names.ReadUint8(&nameType) || !names.ReadUint16LengthPrefixed(&name) {
+				return 0, 0, errMalformed
+			}
+			if nameType == 0 { // host_name
+				// name is a sub-slice of rec running to its end of capacity,
+				// so the capacities give its offset.
+				return cap(rec) - cap(name), len(name), nil
+			}
+		}
 	}
 	return 0, 0, errors.New("no SNI")
 }

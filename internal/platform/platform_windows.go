@@ -9,23 +9,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
-	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
+// Functions x/sys/windows doesn't wrap. NewLazySystemDLL only ever loads
+// from System32, so a DLL planted next to fdpi.exe can't be picked up.
 var (
-	user32                            = sysDLL("user32.dll")
-	procMessageBoxW                   = user32.NewProc("MessageBoxW")
-	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
-
-	kernel32           = sysDLL("kernel32.dll")
-	procCreateMutexW   = kernel32.NewProc("CreateMutexW")
-	procOpenMutexW     = kernel32.NewProc("OpenMutexW")
-	procAttachConsole  = kernel32.NewProc("AttachConsole")
-	shell32            = sysDLL("shell32.dll")
-	procShellExecuteW  = shell32.NewProc("ShellExecuteW")
-	wininet            = sysDLL("wininet.dll")
-	procInternetSetOpt = wininet.NewProc("InternetSetOptionW")
+	procSetProcessDpiAwarenessContext = windows.NewLazySystemDLL("user32.dll").NewProc("SetProcessDpiAwarenessContext")
+	procAttachConsole                 = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
+	procInternetSetOption             = windows.NewLazySystemDLL("wininet.dll").NewProc("InternetSetOptionW")
 )
 
 // Init prepares the process: sharp (not blurry) dialogs and tray icons on
@@ -49,6 +43,14 @@ func DataDir() (string, error) {
 	return filepath.Join(base, "fdpi"), nil
 }
 
+func u16(s string) *uint16 {
+	p, err := windows.UTF16PtrFromString(s)
+	if err != nil { // only if s contains NUL
+		p, _ = windows.UTF16PtrFromString("")
+	}
+	return p
+}
+
 // ---- system proxy ----------------------------------------------------------
 
 const inetKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
@@ -56,9 +58,9 @@ const inetKey = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 // EnableSystemProxy points the current user's Windows proxy setting at addr
 // and returns a function that puts the previous setting back.
 func EnableSystemProxy(addr string) (restore func(), err error) {
-	prevEnable, hadEnable := regDWORD(hkcu, inetKey, "ProxyEnable")
-	prevServer, hadServer := regString(hkcu, inetKey, "ProxyServer")
-	prevOverride, hadOverride := regString(hkcu, inetKey, "ProxyOverride")
+	prevEnable, hadEnable := userDWORD(inetKey, "ProxyEnable")
+	prevServer, hadServer := UserString(inetKey, "ProxyServer")
+	prevOverride, hadOverride := UserString(inetKey, "ProxyOverride")
 	if strings.EqualFold(prevServer, addr) {
 		// Left over from a run that was stopped hard (power loss, Task
 		// Manager). Don't "restore" our own setting later: switch it off.
@@ -99,7 +101,7 @@ func restoreString(name, val string, had bool) {
 // DisableSystemProxyIfOurs switches the Windows proxy off if it still points
 // at addr, e.g. after fdpi was killed before it could clean up.
 func DisableSystemProxyIfOurs(addr string) {
-	if srv, ok := regString(hkcu, inetKey, "ProxyServer"); ok && strings.EqualFold(srv, addr) {
+	if srv, ok := UserString(inetKey, "ProxyServer"); ok && strings.EqualFold(srv, addr) {
 		SetUserDWORD(inetKey, "ProxyEnable", 0)
 		notifyProxyChange()
 	}
@@ -112,8 +114,8 @@ func notifyProxyChange() {
 		optSettingsChanged = 39
 		optRefresh         = 37
 	)
-	procInternetSetOpt.Call(0, optSettingsChanged, 0, 0)
-	procInternetSetOpt.Call(0, optRefresh, 0, 0)
+	procInternetSetOption.Call(0, optSettingsChanged, 0, 0)
+	procInternetSetOption.Call(0, optRefresh, 0, 0)
 }
 
 // ---- start at sign-in ------------------------------------------------------
@@ -140,11 +142,10 @@ func RemoveAutostart(name string) error {
 // AutostartEnabled reports whether name will start at sign-in: it is
 // registered and not disabled in Task Manager's Startup apps.
 func AutostartEnabled(name string) bool {
-	if _, ok := regString(hkcu, runKey, name); !ok {
+	if _, ok := UserString(runKey, name); !ok {
 		return false
 	}
-	typ, data, ok := regGet(hkcu, approvedKey, name)
-	if ok && typ == regTypeBinary && len(data) > 0 && data[0]&1 == 1 {
+	if data, ok := userBinary(approvedKey, name); ok && len(data) > 0 && data[0]&1 == 1 {
 		return false
 	}
 	return true
@@ -161,49 +162,30 @@ const (
 	AnswerNo     Answer = 7
 )
 
-const (
-	mbOK          = 0x0
-	mbYesNoCancel = 0x3
-	mbYesNo       = 0x4
-	mbIconError   = 0x10
-	mbIconQuest   = 0x20
-	mbIconWarn    = 0x30
-	mbIconInfo    = 0x40
-	mbForeground  = 0x10000
-	mbTopmost     = 0x40000
-)
-
-func messageBox(title, text string, flags uintptr) Answer {
-	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(u16(text))),
-		uintptr(unsafe.Pointer(u16(title))), flags|mbForeground|mbTopmost)
+func messageBox(title, text string, flags uint32) Answer {
+	r, _ := windows.MessageBox(0, u16(text), u16(title), flags|windows.MB_SETFOREGROUND|windows.MB_TOPMOST)
 	return Answer(r)
 }
 
-func Info(title, text string)  { messageBox(title, text, mbOK|mbIconInfo) }
-func Warn(title, text string)  { messageBox(title, text, mbOK|mbIconWarn) }
-func Error(title, text string) { messageBox(title, text, mbOK|mbIconError) }
+func Info(title, text string)  { messageBox(title, text, windows.MB_OK|windows.MB_ICONINFORMATION) }
+func Warn(title, text string)  { messageBox(title, text, windows.MB_OK|windows.MB_ICONWARNING) }
+func Error(title, text string) { messageBox(title, text, windows.MB_OK|windows.MB_ICONERROR) }
 
 // Ask shows a Yes/No question and reports whether the user chose Yes.
 func Ask(title, text string) bool {
-	return messageBox(title, text, mbYesNo|mbIconQuest) == AnswerYes
+	return messageBox(title, text, windows.MB_YESNO|windows.MB_ICONQUESTION) == AnswerYes
 }
 
 // AskYesNoCancel shows a question with Yes, No and Cancel buttons.
 func AskYesNoCancel(title, text string) Answer {
-	return messageBox(title, text, mbYesNoCancel|mbIconQuest)
+	return messageBox(title, text, windows.MB_YESNOCANCEL|windows.MB_ICONQUESTION)
 }
 
 // ---- opening things --------------------------------------------------------
 
 // ShellOpen opens a file or URL with its default program.
 func ShellOpen(target string) error {
-	const swShowNormal = 1
-	r, _, _ := procShellExecuteW.Call(0, uintptr(unsafe.Pointer(u16("open"))),
-		uintptr(unsafe.Pointer(u16(target))), 0, 0, swShowNormal)
-	if r <= 32 { // ShellExecute's documented failure range
-		return syscall.Errno(r)
-	}
-	return nil
+	return windows.ShellExecute(0, u16("open"), u16(target), nil, nil, windows.SW_SHOWNORMAL)
 }
 
 // OpenAppWindow shows url in a plain app-style window (Edge's app mode),
@@ -219,8 +201,8 @@ func OpenAppWindow(url string) error {
 
 func edgePath() string {
 	const appPath = `Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe`
-	for _, root := range []syscall.Handle{hkcu, hklm} {
-		if p, ok := regString(root, appPath, ""); ok && p != "" {
+	for _, root := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
+		if p, ok := readString(root, appPath, ""); ok && p != "" {
 			if _, err := os.Stat(p); err == nil {
 				return p
 			}
@@ -237,30 +219,27 @@ func edgePath() string {
 
 // ---- single instance -------------------------------------------------------
 
-const errAlreadyExists = syscall.Errno(183)
-
 // ClaimSingleInstance takes a named lock for the life of the process. It
 // reports false if another process already holds it.
 func ClaimSingleInstance(name string) (bool, error) {
-	h, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(u16(`Local\`+name))))
-	if h == 0 {
-		return false, err
-	}
-	if errors.Is(err, errAlreadyExists) {
-		syscall.CloseHandle(syscall.Handle(h))
+	h, err := windows.CreateMutex(nil, false, u16(`Local\`+name))
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		windows.CloseHandle(h)
 		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	return true, nil // the handle stays open until the process exits
 }
 
 // InstanceRunning reports whether some process holds the named lock.
 func InstanceRunning(name string) bool {
-	const synchronize = 0x00100000
-	h, _, _ := procOpenMutexW.Call(synchronize, 0, uintptr(unsafe.Pointer(u16(`Local\`+name))))
-	if h == 0 {
+	h, err := windows.OpenMutex(windows.SYNCHRONIZE, false, u16(`Local\`+name))
+	if err != nil {
 		return false
 	}
-	syscall.CloseHandle(syscall.Handle(h))
+	windows.CloseHandle(h)
 	return true
 }
 

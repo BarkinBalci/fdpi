@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/BarkinBalci/fdpi/internal/config"
 	"github.com/BarkinBalci/fdpi/internal/install"
@@ -31,9 +30,8 @@ type Options struct {
 }
 
 type App struct {
-	opts    Options
-	paths   install.Paths
-	started time.Time
+	opts  Options
+	paths install.Paths
 
 	proxy *proxy.Proxy
 	ui    *ui.Server
@@ -57,7 +55,7 @@ func Run(o Options) error {
 	if err := os.MkdirAll(paths.Dir, 0o755); err != nil {
 		return err
 	}
-	first, err := platform.ClaimSingleInstance(install.MutexName)
+	first, err := platform.ClaimSingleInstance(install.InstanceName())
 	if err != nil {
 		return err
 	}
@@ -81,19 +79,19 @@ func Run(o Options) error {
 		log.Printf("could not save settings: %v", err)
 	}
 
-	a := &App{opts: o, paths: paths, started: time.Now(), cfg: cfg, done: make(chan struct{})}
+	a := &App{opts: o, paths: paths, cfg: cfg, done: make(chan struct{})}
 	a.proxy = proxy.New(cfg.ProxySettings(), cfg.Resolver())
 	a.proxy.Verbose = o.Verbose
 
 	proxyLn, err := net.Listen("tcp", cfg.ProxyAddr)
 	if err != nil {
-		platform.Error("fdpi", fmt.Sprintf("fdpi couldn't start: another program is using %s.\n\n%v", cfg.ProxyAddr, err))
+		platform.Error("fdpi", fmt.Sprintf("Can't start: %s is in use.", cfg.ProxyAddr))
 		return err
 	}
 	uiLn, err := net.Listen("tcp", cfg.UIAddr)
 	if err != nil {
 		proxyLn.Close()
-		platform.Error("fdpi", fmt.Sprintf("fdpi couldn't start: another program is using %s.\n\n%v", cfg.UIAddr, err))
+		platform.Error("fdpi", fmt.Sprintf("Can't start: %s is in use.", cfg.UIAddr))
 		return err
 	}
 	a.ui = ui.NewServer(cfg.UIAddr, cfg.Token, a)
@@ -143,7 +141,7 @@ func OpenRunning() error {
 	}
 	url, err := ui.RequestOpenURL(cfg.UIAddr, cfg.Token)
 	if err != nil {
-		platform.Error("fdpi", "fdpi is running but didn't answer. Try quitting it from its tray icon and starting it again.")
+		platform.Error("fdpi", "fdpi isn't responding. Quit it from the tray and start it again.")
 		return err
 	}
 	return platform.OpenAppWindow(url)
@@ -194,7 +192,7 @@ func (a *App) State() ui.State {
 	a.mu.Lock()
 	cfg := a.cfg
 	a.mu.Unlock()
-	total, failed, recent := a.proxy.Stats.Snapshot()
+	total, _, recent := a.proxy.Stats.Snapshot()
 	return ui.State{
 		Version:   a.opts.Version,
 		Paused:    cfg.Paused,
@@ -203,10 +201,7 @@ func (a *App) State() ui.State {
 		DoH:       cfg.DoH,
 		Autostart: platform.AutostartEnabled(install.AppName),
 		Installed: install.IsInstalledCopy(),
-		ProxyAddr: cfg.ProxyAddr,
-		StartedAt: a.started,
 		Total:     total,
-		Failed:    failed,
 		Recent:    recent,
 	}
 }

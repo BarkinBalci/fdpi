@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 const testKey = `Software\fdpi-test`
@@ -22,7 +24,7 @@ func TestRegistryRoundTrip(t *testing.T) {
 	if v, ok := UserString(testKey, "s"); !ok || v != "héllo wörld" {
 		t.Fatalf("string = %q, %v", v, ok)
 	}
-	if v, ok := regDWORD(hkcu, testKey, "d"); !ok || v != 0xDEADBEEF {
+	if v, ok := userDWORD(testKey, "d"); !ok || v != 0xDEADBEEF {
 		t.Fatalf("dword = %x, %v", v, ok)
 	}
 	if err := DeleteUserValue(testKey, "s"); err != nil {
@@ -42,7 +44,8 @@ func TestRegistryRoundTrip(t *testing.T) {
 
 func TestCreateShortcut(t *testing.T) {
 	lnk := filepath.Join(t.TempDir(), "test.lnk")
-	target := filepath.Join(systemDir, "notepad.exe")
+	sys, _ := windows.GetSystemDirectory()
+	target := filepath.Join(sys, "notepad.exe")
 	if err := CreateShortcut(lnk, target, "--x", target, "test"); err != nil {
 		t.Fatal(err)
 	}

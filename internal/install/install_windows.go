@@ -125,9 +125,9 @@ func StopRunning() {
 		return
 	}
 	cfg, cfgErr := config.Load(p.Config)
-	if platform.InstanceRunning(MutexName) && cfgErr == nil {
+	if platform.InstanceRunning(InstanceName()) && cfgErr == nil {
 		ui.RequestQuit(cfg.UIAddr, cfg.Token)
-		for i := 0; i < 50 && platform.InstanceRunning(MutexName); i++ {
+		for i := 0; i < 50 && platform.InstanceRunning(InstanceName()); i++ {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}

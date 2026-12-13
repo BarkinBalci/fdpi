@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,48 +15,85 @@ import (
 )
 
 type fakeBackend struct {
-	paused bool
-	quit   bool
+	st   State
+	quit bool
 }
 
-func (f *fakeBackend) State() State                       { return State{Version: "test", Paused: f.paused} }
-func (f *fakeBackend) SetPaused(p bool) error             { f.paused = p; return nil }
-func (f *fakeBackend) ApplySettings(SettingsUpdate) error { return nil }
-func (f *fakeBackend) SetAutostart(bool) error            { return nil }
-func (f *fakeBackend) TestSite(context.Context, string) []proxy.TestResult {
-	return []proxy.TestResult{{Mode: "both", OK: true}}
+func (f *fakeBackend) State() State               { return f.st }
+func (f *fakeBackend) SetPaused(p bool) error     { f.st.Paused = p; return nil }
+func (f *fakeBackend) SetAutostart(on bool) error { f.st.Autostart = on; return nil }
+func (f *fakeBackend) ClearRecent()               {}
+func (f *fakeBackend) OpenLog() error             { return nil }
+func (f *fakeBackend) Quit()                      { f.quit = true }
+func (f *fakeBackend) Uninstall() error           { return nil }
+func (f *fakeBackend) ApplySettings(u SettingsUpdate) error {
+	if u.DelayMs < 0 {
+		return errBad
+	}
+	f.st.Mode, f.st.DelayMs, f.st.DoH = u.Mode, u.DelayMs, u.DoH
+	return nil
 }
-func (f *fakeBackend) ClearRecent()     {}
-func (f *fakeBackend) OpenLog() error   { return nil }
-func (f *fakeBackend) Quit()            { f.quit = true }
-func (f *fakeBackend) Uninstall() error { return nil }
+func (f *fakeBackend) TestSite(context.Context, string) []proxy.TestResult {
+	return []proxy.TestResult{
+		{Mode: "none", Err: "connection reset"},
+		{Mode: "tlsrec", OK: true, Ms: 120},
+		{Mode: "tcp", Err: "timed out"},
+		{Mode: "both", Err: "timed out"},
+	}
+}
+
+var errBad = &badErr{}
+
+type badErr struct{}
+
+func (*badErr) Error() string { return "delay must be between 0 and 1000 ms" }
 
 const addr = "127.0.0.1:8882"
 
 func newTest() (*Server, *fakeBackend, http.Handler) {
-	b := &fakeBackend{}
+	b := &fakeBackend{st: State{Version: "test", Mode: "both", DelayMs: 5, DoH: "https://1.1.1.1/dns-query", Installed: true}}
 	s := NewServer(addr, "secret-token", b)
 	return s, b, s.Handler()
 }
 
-func do(h http.Handler, method, target string, body string, hdr map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "http://"+addr+target, strings.NewReader(body))
-	for k, v := range hdr {
-		req.Header.Set(k, v)
+type req struct {
+	method, path string
+	form         url.Values
+	hdr          map[string]string
+	cookie       *http.Cookie
+}
+
+func do(h http.Handler, q req) *httptest.ResponseRecorder {
+	var body io.Reader
+	if q.form != nil {
+		body = strings.NewReader(q.form.Encode())
 	}
-	for _, c := range cookies {
-		req.AddCookie(c)
+	r := httptest.NewRequest(q.method, "http://"+addr+q.path, body)
+	if q.form != nil {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	for k, v := range q.hdr {
+		r.Header.Set(k, v)
+	}
+	if q.cookie != nil {
+		r.AddCookie(q.cookie)
 	}
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
+	h.ServeHTTP(w, r)
 	return w
+}
+
+// htmxPost is what fdpi's own window sends.
+func htmxPost(path string, form url.Values, c *http.Cookie) req {
+	return req{method: "POST", path: path, form: form, cookie: c,
+		hdr: map[string]string{"HX-Request": "true", "Sec-Fetch-Site": "same-origin"}}
 }
 
 // openWindow follows a one-time open link and returns the session cookie.
 func openWindow(t *testing.T, s *Server, h http.Handler) *http.Cookie {
 	t.Helper()
 	u, _ := url.Parse(s.OpenURL())
-	w := do(h, "GET", "/open?"+u.RawQuery, "", nil)
+	w := do(h, req{method: "GET", path: "/open?" + u.RawQuery})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("open link: %d", w.Code)
 	}
@@ -72,99 +111,170 @@ func openWindow(t *testing.T, s *Server, h http.Handler) *http.Cookie {
 
 func TestWrongHostRejected(t *testing.T) {
 	_, _, h := newTest()
-	req := httptest.NewRequest("GET", "http://evil.example:8882/api/state", nil)
-	req.Header.Set("Authorization", "Bearer secret-token")
+	r := httptest.NewRequest("GET", "http://evil.example:8882/status", nil)
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, req)
+	h.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("DNS-rebinding style request got %d", w.Code)
 	}
 }
 
-func TestPageLockedWithoutOpenLink(t *testing.T) {
+func TestLockedWithoutOpenLink(t *testing.T) {
 	_, _, h := newTest()
-	w := do(h, "GET", "/", "", nil)
-	if !strings.Contains(w.Body.String(), "Open fdpi from its icon") {
-		t.Fatal("unsigned visitor should get the locked page")
+	if w := do(h, req{method: "GET", path: "/"}); !strings.Contains(w.Body.String(), "Open fdpi from its tray icon") {
+		t.Fatal("visitor without an open link should get the locked page")
 	}
-	if do(h, "GET", "/api/state", "", nil).Code != http.StatusForbidden {
-		t.Fatal("API must refuse unsigned requests")
+	if w := do(h, req{method: "GET", path: "/status"}); w.Code != http.StatusForbidden {
+		t.Fatal("parts of the page must be refused without the session")
 	}
 }
 
 func TestOpenLinkWorksOnce(t *testing.T) {
 	s, _, h := newTest()
 	u, _ := url.Parse(s.OpenURL())
-	if w := do(h, "GET", "/open?"+u.RawQuery, "", nil); w.Code != http.StatusSeeOther {
+	if w := do(h, req{method: "GET", path: "/open?" + u.RawQuery}); w.Code != http.StatusSeeOther {
 		t.Fatalf("first use: %d", w.Code)
 	}
-	if w := do(h, "GET", "/open?"+u.RawQuery, "", nil); w.Code == http.StatusSeeOther {
+	if w := do(h, req{method: "GET", path: "/open?" + u.RawQuery}); w.Code == http.StatusSeeOther {
 		t.Fatal("an open link must not work twice")
 	}
-	if w := do(h, "GET", "/open?code=guess", "", nil); w.Code == http.StatusSeeOther {
+	if w := do(h, req{method: "GET", path: "/open?code=guess"}); w.Code == http.StatusSeeOther {
 		t.Fatal("made-up code accepted")
 	}
 }
 
-func TestSignedInPageAndAPI(t *testing.T) {
+func TestPageAndPause(t *testing.T) {
 	s, b, h := newTest()
 	c := openWindow(t, s, h)
-	if w := do(h, "GET", "/", "", nil, c); !strings.Contains(w.Body.String(), "Test a site") {
-		t.Fatal("an unlocked window should get the control page")
+	page := do(h, req{method: "GET", path: "/", cookie: c}).Body.String()
+	for _, want := range []string{"Test a site", "Settings", "Recent", "/static/vendor/htmx.min.js"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
 	}
-	if w := do(h, "POST", "/api/pause", `{"paused":true}`, map[string]string{"X-Fdpi": "1"}, c); w.Code != 200 || !b.paused {
+	w := do(h, htmxPost("/pause", url.Values{"paused": {"true"}}, c))
+	if w.Code != 200 || !b.st.Paused || !strings.Contains(w.Body.String(), "Resume") {
 		t.Fatalf("pause: %d %s", w.Code, w.Body)
 	}
 }
 
-// A website the user visits can make the browser send a request with the
-// session cookie, but not with our custom header or our Origin.
+// A site the user visits can make the browser send the session cookie, but
+// not htmx's header, and the browser marks it cross-site.
 func TestCrossSiteRequestsRejected(t *testing.T) {
 	s, b, h := newTest()
 	c := openWindow(t, s, h)
-	if w := do(h, "POST", "/api/pause", `{"paused":true}`, nil, c); w.Code != http.StatusForbidden || b.paused {
-		t.Fatal("request without X-Fdpi header accepted")
+	form := url.Values{"paused": {"true"}}
+	noHeader := req{method: "POST", path: "/pause", form: form, cookie: c, hdr: map[string]string{"Sec-Fetch-Site": "same-origin"}}
+	if w := do(h, noHeader); w.Code != http.StatusForbidden || b.st.Paused {
+		t.Fatal("POST without HX-Request accepted")
 	}
-	hdr := map[string]string{"X-Fdpi": "1", "Origin": "https://evil.example"}
-	if w := do(h, "POST", "/api/pause", `{"paused":true}`, hdr, c); w.Code != http.StatusForbidden || b.paused {
-		t.Fatal("request from another origin accepted")
+	cross := htmxPost("/pause", form, c)
+	cross.hdr["Sec-Fetch-Site"] = "cross-site"
+	if w := do(h, cross); w.Code != http.StatusForbidden || b.st.Paused {
+		t.Fatal("cross-site POST accepted")
+	}
+	foreign := htmxPost("/pause", form, c)
+	delete(foreign.hdr, "Sec-Fetch-Site")
+	foreign.hdr["Origin"] = "https://evil.example"
+	if w := do(h, foreign); w.Code != http.StatusForbidden || b.st.Paused {
+		t.Fatal("POST from a foreign origin accepted")
+	}
+}
+
+func TestSettings(t *testing.T) {
+	s, b, h := newTest()
+	c := openWindow(t, s, h)
+	form := url.Values{"mode": {"tcp"}, "delayMs": {"40"}, "dns": {"custom"}, "dnsCustom": {"https://dns.example/dns-query"}, "autostart": {"on"}}
+	w := do(h, htmxPost("/settings", form, c))
+	if w.Code != 200 || b.st.Mode != "tcp" || b.st.DelayMs != 40 || b.st.DoH != "https://dns.example/dns-query" || !b.st.Autostart {
+		t.Fatalf("settings not applied: %+v", b.st)
+	}
+	if !strings.Contains(w.Body.String(), "Saved") {
+		t.Fatal("no confirmation")
+	}
+	form.Set("delayMs", "abc")
+	if w := do(h, htmxPost("/settings", form, c)); !strings.Contains(w.Body.String(), "delay must be") {
+		t.Fatal("bad input should explain itself")
+	}
+}
+
+func TestSiteTestAndUse(t *testing.T) {
+	s, b, h := newTest()
+	c := openWindow(t, s, h)
+	w := do(h, htmxPost("/test", url.Values{"host": {"https://Blocked.example/page"}}, c))
+	body := w.Body.String()
+	if !strings.Contains(body, "Blocked. TLS records gets through.") || !strings.Contains(body, "/mode") {
+		t.Fatalf("results: %s", body)
+	}
+	w = do(h, htmxPost("/mode", url.Values{"mode": {"tlsrec"}}, c))
+	if b.st.Mode != "tlsrec" || !strings.Contains(w.Body.String(), "hx-swap-oob") || !strings.Contains(w.Body.String(), "current") {
+		t.Fatalf("use mode: %s", w.Body)
+	}
+	if w := do(h, htmxPost("/test", url.Values{"host": {"not a host"}}, c)); !strings.Contains(w.Body.String(), "site name") {
+		t.Fatal("bad host should explain itself")
+	}
+}
+
+func TestEscaping(t *testing.T) {
+	s, b, h := newTest()
+	c := openWindow(t, s, h)
+	b.st.Recent = []proxy.Event{{Host: "<script>alert(1)</script>:443"}}
+	body := do(h, req{method: "GET", path: "/recent", cookie: c}).Body.String()
+	if strings.Contains(body, "<script>alert") {
+		t.Fatal("site names must be escaped")
 	}
 }
 
 func TestBearerForOtherProcesses(t *testing.T) {
-	s, b, h := newTest()
-	if w := do(h, "POST", "/api/open-url", "", map[string]string{"Authorization": "Bearer wrong"}); w.Code != http.StatusForbidden {
+	s, _, h := newTest()
+	if w := do(h, req{method: "POST", path: "/api/open-url", hdr: map[string]string{"Authorization": "Bearer wrong"}}); w.Code != http.StatusForbidden {
 		t.Fatal("wrong token accepted")
 	}
-	w := do(h, "POST", "/api/open-url", "", map[string]string{"Authorization": "Bearer secret-token"})
+	w := do(h, req{method: "POST", path: "/api/open-url", hdr: map[string]string{"Authorization": "Bearer secret-token"}})
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "/open?code=") {
 		t.Fatalf("open-url: %d %s", w.Code, w.Body)
 	}
-	// The page itself must not be able to mint open links.
+	// The window itself must not be able to mint open links.
 	c := openWindow(t, s, h)
-	if w := do(h, "POST", "/api/open-url", "", map[string]string{"X-Fdpi": "1"}, c); w.Code != http.StatusForbidden {
-		t.Fatal("page could mint open links")
+	if w := do(h, htmxPost("/api/open-url", nil, c)); w.Code != http.StatusForbidden {
+		t.Fatal("window could mint open links")
 	}
-	_ = b
 }
 
 func TestSecurityHeaders(t *testing.T) {
 	_, _, h := newTest()
-	w := do(h, "GET", "/", "", nil)
-	for _, k := range []string{"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options"} {
-		if w.Header().Get(k) == "" {
-			t.Errorf("missing %s", k)
+	w := do(h, req{method: "GET", path: "/"})
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"script-src 'self'", "frame-ancestors 'none'", "default-src 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP lacks %q: %s", want, csp)
 		}
+	}
+	if strings.Contains(csp, "unsafe") {
+		t.Error("CSP must not allow unsafe-inline or unsafe-eval")
+	}
+}
+
+// The vendored htmx must stay byte-for-byte what was reviewed.
+func TestVendoredHTMXUnchanged(t *testing.T) {
+	b, err := staticFiles.ReadFile("static/vendor/htmx.min.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	const want = "0998b6b56e262ba1fd9f5e54103451e94ce3c79911a9a58edf4881b59b14013b"
+	if got := hex.EncodeToString(sum[:]); got != want {
+		t.Fatalf("htmx.min.js changed: sha256 %s", got)
 	}
 }
 
 func TestClientHelpers(t *testing.T) {
 	b := &fakeBackend{}
-	s := NewServer("", "secret-token", b)
-	ts := httptest.NewServer(nil)
-	defer ts.Close()
-	s.addr = ts.Listener.Addr().String()
+	ts := httptest.NewUnstartedServer(nil)
+	s := NewServer(ts.Listener.Addr().String(), "secret-token", b)
 	ts.Config.Handler = s.Handler()
+	ts.Start()
+	defer ts.Close()
 
 	u, err := RequestOpenURL(s.addr, "secret-token")
 	if err != nil || !strings.HasPrefix(u, "http://"+s.addr+"/open?code=") {
@@ -175,11 +285,5 @@ func TestClientHelpers(t *testing.T) {
 	}
 	if err := RequestQuit(s.addr, "secret-token"); err != nil {
 		t.Fatal(err)
-	}
-	resp, _ := http.Get(ts.URL + "/static/app.js")
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(body), "api(") {
-		t.Fatal("static files not served")
 	}
 }

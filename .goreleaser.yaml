@@ -65,10 +65,4 @@ release:
     name: fdpi
   prerelease: auto
   footer: |
-    **Verify your download** before running it (see the README):
-
-    ```
-    gh attestation verify fdpi_{{ .Version }}_windows_amd64.exe --repo BarkinBalci/fdpi
-    ```
-
-    The files aren't code-signed, so Windows SmartScreen will warn that the publisher is unknown: choose **More info → Run anyway**.
+    Verify: `gh attestation verify <file> --repo BarkinBalci/fdpi`

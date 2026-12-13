@@ -1,10 +1,14 @@
 // Package ui serves fdpi's control page: a small web app on 127.0.0.1 that
-// the tray icon opens in an app-style window.
+// the tray icon opens in an app-style window. Pages are templ components;
+// htmx swaps in the parts that change.
 //
-// Only fdpi's own window may use it. Every request must be addressed to the
-// exact local address (stops DNS rebinding). The window is unlocked by a
-// one-time link (the long-lived token never reaches browser history), and
-// every change needs a custom header that other websites cannot send.
+// Only fdpi's own window may use it:
+//   - every request must be addressed to the exact local address, which
+//     defeats DNS rebinding;
+//   - a window is unlocked by a one-time link, so the long-lived token never
+//     reaches browser history;
+//   - changes must be same-origin (Go's CrossOriginProtection) and carry
+//     htmx's HX-Request header, which other sites can't send.
 package ui
 
 import (
@@ -19,38 +23,39 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/a-h/templ"
+
 	"github.com/BarkinBalci/fdpi/internal/icon"
 	"github.com/BarkinBalci/fdpi/internal/proxy"
+	"github.com/BarkinBalci/fdpi/internal/ui/views"
 )
 
 //go:embed static
 var staticFiles embed.FS
 
-// State is everything the page shows.
+// State is what the running app reports to the page.
 type State struct {
-	Version   string        `json:"version"`
-	Paused    bool          `json:"paused"`
-	Mode      string        `json:"mode"`
-	DelayMs   int           `json:"delayMs"`
-	DoH       string        `json:"doh"`
-	Autostart bool          `json:"autostart"`
-	Installed bool          `json:"installed"`
-	ProxyAddr string        `json:"proxyAddr"`
-	StartedAt time.Time     `json:"startedAt"`
-	Total     uint64        `json:"total"`
-	Failed    uint64        `json:"failed"`
-	Recent    []proxy.Event `json:"recent"`
+	Version   string
+	Paused    bool
+	Mode      string
+	DelayMs   int
+	DoH       string
+	Autostart bool
+	Installed bool
+	Total     uint64
+	Recent    []proxy.Event
 }
 
 // SettingsUpdate is what the settings form sends.
 type SettingsUpdate struct {
-	Mode    string `json:"mode"`
-	DelayMs int    `json:"delayMs"`
-	DoH     string `json:"doh"`
+	Mode    string
+	DelayMs int
+	DoH     string
 }
 
 // Backend is the running app, as the page sees it.
@@ -74,6 +79,7 @@ type Server struct {
 
 	mu    sync.Mutex
 	codes map[string]time.Time // one-time open-link codes and their expiry
+	last  views.Results        // the latest site test, re-shown after "Use"
 }
 
 func NewServer(addr, token string, b Backend) *Server {
@@ -116,10 +122,7 @@ func (s *Server) useCode(code string) bool {
 }
 
 func (s *Server) Serve(ln net.Listener) error {
-	srv := &http.Server{
-		Handler:           s.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	err := srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
@@ -140,64 +143,64 @@ func (s *Server) Handler() http.Handler {
 		w.Write(icon.PNG(64, false))
 	})
 	mux.HandleFunc("GET /open", s.handleOpen)
-	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if !s.cookieOK(r) {
+			render(w, r, views.Locked())
+			return
+		}
+		render(w, r, views.Index(s.page()))
+	})
 
-	mux.HandleFunc("GET /api/state", s.api(func(r *http.Request) (any, error) { return s.b.State(), nil }))
-	mux.HandleFunc("POST /api/pause", s.api(func(r *http.Request) (any, error) {
-		var in struct {
-			Paused bool `json:"paused"`
-		}
-		if err := decode(r, &in); err != nil {
-			return nil, err
-		}
-		return nil, s.b.SetPaused(in.Paused)
+	mux.HandleFunc("GET /status", s.part(func(r *http.Request) (templ.Component, error) {
+		return views.StatusCard(s.status()), nil
 	}))
-	mux.HandleFunc("POST /api/settings", s.api(func(r *http.Request) (any, error) {
-		var in SettingsUpdate
-		if err := decode(r, &in); err != nil {
-			return nil, err
-		}
-		return nil, s.b.ApplySettings(in)
+	mux.HandleFunc("GET /recent", s.part(func(r *http.Request) (templ.Component, error) {
+		return views.RecentList(s.recent()), nil
 	}))
-	mux.HandleFunc("POST /api/autostart", s.api(func(r *http.Request) (any, error) {
-		var in struct {
-			Enabled bool `json:"enabled"`
-		}
-		if err := decode(r, &in); err != nil {
+	mux.HandleFunc("POST /pause", s.part(func(r *http.Request) (templ.Component, error) {
+		if err := s.b.SetPaused(r.FormValue("paused") == "true"); err != nil {
 			return nil, err
 		}
-		return nil, s.b.SetAutostart(in.Enabled)
+		return views.StatusCard(s.status()), nil
 	}))
-	mux.HandleFunc("POST /api/test", s.api(func(r *http.Request) (any, error) {
-		var in struct {
-			Host string `json:"host"`
-		}
-		if err := decode(r, &in); err != nil {
-			return nil, err
-		}
-		host, err := proxy.NormalizeHost(in.Host)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"host": host, "results": s.b.TestSite(r.Context(), host)}, nil
+	mux.HandleFunc("POST /settings", s.part(s.handleSettings))
+	mux.HandleFunc("POST /test", s.part(s.handleTest))
+	mux.HandleFunc("POST /mode", s.part(s.handleUseMode))
+	mux.HandleFunc("POST /recent/clear", s.part(func(r *http.Request) (templ.Component, error) {
+		s.b.ClearRecent()
+		return views.RecentList(s.recent()), nil
 	}))
-	mux.HandleFunc("POST /api/recent/clear", s.api(func(r *http.Request) (any, error) { s.b.ClearRecent(); return nil, nil }))
-	mux.HandleFunc("POST /api/log/open", s.api(func(r *http.Request) (any, error) { return nil, s.b.OpenLog() }))
-	mux.HandleFunc("POST /api/quit", s.api(func(r *http.Request) (any, error) {
+	mux.HandleFunc("POST /log", s.part(func(r *http.Request) (templ.Component, error) {
+		return templ.NopComponent, s.b.OpenLog()
+	}))
+	mux.HandleFunc("POST /quit", s.part(func(r *http.Request) (templ.Component, error) {
 		go func() { time.Sleep(200 * time.Millisecond); s.b.Quit() }() // let the reply go out first
-		return nil, nil
+		return views.Message("fdpi has stopped."), nil
 	}))
-	mux.HandleFunc("POST /api/uninstall", s.api(func(r *http.Request) (any, error) { return nil, s.b.Uninstall() }))
-	mux.HandleFunc("POST /api/open-url", s.api(func(r *http.Request) (any, error) {
-		if !s.bearerOK(r) { // only other fdpi processes (they know the token), never the page
-			return nil, errForbidden
+	mux.HandleFunc("POST /uninstall", s.part(func(r *http.Request) (templ.Component, error) {
+		if err := s.b.Uninstall(); err != nil {
+			return nil, err
 		}
-		return map[string]string{"url": s.OpenURL()}, nil
+		return views.Message("Uninstalling fdpi…"), nil
 	}))
-	return s.guard(mux)
+
+	// For other fdpi processes, which know the token.
+	mux.HandleFunc("POST /api/open-url", s.bearer(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"url": s.OpenURL()})
+	}))
+	mux.HandleFunc("POST /api/quit", s.bearer(func(w http.ResponseWriter, r *http.Request) {
+		go func() { time.Sleep(200 * time.Millisecond); s.b.Quit() }()
+		writeJSON(w, map[string]bool{"ok": true})
+	}))
+
+	return s.guard(http.NewCrossOriginProtection().Handler(mux))
 }
 
-var errForbidden = errors.New("forbidden")
+// contentSecurityPolicy allows only fdpi's own files: no inline scripts or
+// styles, no eval, no frames, and connections only back to fdpi.
+const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; " +
+	"img-src 'self'; connect-src 'self'; form-action 'self'; " +
+	"frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 
 // guard applies the checks every request must pass, and safe headers.
 func (s *Server) guard(next http.Handler) http.Handler {
@@ -207,10 +210,10 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			return
 		}
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
@@ -218,7 +221,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 
 func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
 	if !s.useCode(r.URL.Query().Get("code")) {
-		s.serveFile(w, "locked.html")
+		render(w, r, views.Locked())
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -226,24 +229,6 @@ func (s *Server) handleOpen(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if !s.cookieOK(r) {
-		s.serveFile(w, "locked.html")
-		return
-	}
-	s.serveFile(w, "index.html")
-}
-
-func (s *Server) serveFile(w http.ResponseWriter, name string) {
-	b, err := staticFiles.ReadFile("static/" + name)
-	if err != nil {
-		http.Error(w, "missing page", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(b)
 }
 
 func (s *Server) cookieOK(r *http.Request) bool {
@@ -256,53 +241,137 @@ func (s *Server) bearerOK(r *http.Request) bool {
 	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
-// api wraps a JSON endpoint with authentication.
-func (s *Server) api(fn func(*http.Request) (any, error)) http.HandlerFunc {
+// part serves a piece of the page to an unlocked window. Changes must also
+// come from htmx, which sends HX-Request; other sites can't add it.
+func (s *Server) part(fn func(*http.Request) (templ.Component, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		authed := s.bearerOK(r)
-		if !authed && s.cookieOK(r) {
-			// Cookie from an unlocked window: the request must come from the page itself.
-			// Browsers won't let other sites add this header without our
-			// permission, and we never grant it.
-			authed = r.Header.Get("X-Fdpi") == "1"
-			if o := r.Header.Get("Origin"); o != "" && o != "http://"+s.addr {
-				authed = false
-			}
-		}
-		if !authed {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		if !s.cookieOK(r) || (r.Method != http.MethodGet && r.Header.Get("HX-Request") != "true") {
+			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		out, err := fn(r)
-		switch {
-		case errors.Is(err, errForbidden):
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
-		case err != nil:
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		case out == nil:
-			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		default:
-			writeJSON(w, http.StatusOK, out)
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		c, err := fn(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
+		render(w, r, c)
 	}
 }
 
-func decode(r *http.Request, v any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<10))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("bad request: %w", err)
+func (s *Server) bearer(fn http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.bearerOK(r) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		fn(w, r)
 	}
-	return nil
 }
 
-func writeJSON(w http.ResponseWriter, code int, v any) {
+func render(w http.ResponseWriter, r *http.Request, c templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := c.Render(r.Context(), w); err != nil {
+		http.Error(w, "render failed", http.StatusInternalServerError)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
 }
 
-// ---- client side: used by other fdpi processes --------------------------------
+// ---- view models -----------------------------------------------------------
+
+func (s *Server) page() views.Page {
+	st := s.b.State()
+	return views.Page{
+		Version:  st.Version,
+		Status:   views.Status{Paused: st.Paused, Total: st.Total},
+		Settings: settingsView(st),
+		Recent:   recentView(st.Recent),
+	}
+}
+
+func (s *Server) status() views.Status {
+	st := s.b.State()
+	return views.Status{Paused: st.Paused, Total: st.Total}
+}
+
+func (s *Server) recent() views.Recent { return recentView(s.b.State().Recent) }
+
+func settingsView(st State) views.Settings {
+	return views.Settings{Mode: st.Mode, DelayMs: st.DelayMs, DoH: st.DoH, Autostart: st.Autostart, Installed: st.Installed}
+}
+
+func recentView(events []proxy.Event) views.Recent {
+	var r views.Recent
+	for _, e := range events {
+		host := e.Host
+		if h, port, err := net.SplitHostPort(host); err == nil && (port == "443" || port == "80") {
+			host = h
+		}
+		r.Events = append(r.Events, views.Event{Host: host, Time: e.Time.Format("15:04:05"), Failed: e.Err != ""})
+	}
+	return r
+}
+
+func (s *Server) handleSettings(r *http.Request) (templ.Component, error) {
+	doh := r.FormValue("dns")
+	if doh == "custom" {
+		doh = strings.TrimSpace(r.FormValue("dnsCustom"))
+	}
+	delay, err := strconv.Atoi(r.FormValue("delayMs"))
+	if err != nil {
+		delay = -1 // rejected by validation below, with a clear message
+	}
+	st := s.b.State()
+	err = s.b.ApplySettings(SettingsUpdate{Mode: r.FormValue("mode"), DelayMs: delay, DoH: doh})
+	if err == nil && st.Installed {
+		if want := r.FormValue("autostart") == "on"; want != st.Autostart {
+			err = s.b.SetAutostart(want)
+		}
+	}
+	v := settingsView(s.b.State())
+	v.Message, v.Failed = "Saved", false
+	if err != nil {
+		v.Message, v.Failed = err.Error(), true
+	}
+	return views.SettingsForm(v), nil
+}
+
+func (s *Server) handleTest(r *http.Request) (templ.Component, error) {
+	host, err := proxy.NormalizeHost(r.FormValue("host"))
+	if err != nil {
+		return views.ResultsView(views.Results{Err: err.Error()}), nil
+	}
+	res := views.Results{Host: host, Current: s.b.State().Mode}
+	for _, t := range s.b.TestSite(r.Context(), host) {
+		res.Rows = append(res.Rows, views.Row{Mode: t.Mode, OK: t.OK, Ms: t.Ms, Err: t.Err})
+	}
+	s.mu.Lock()
+	s.last = res
+	s.mu.Unlock()
+	return views.ResultsView(res), nil
+}
+
+// handleUseMode switches to a mode from the test results, and refreshes
+// both the results and the settings form.
+func (s *Server) handleUseMode(r *http.Request) (templ.Component, error) {
+	st := s.b.State()
+	if err := s.b.ApplySettings(SettingsUpdate{Mode: r.FormValue("mode"), DelayMs: st.DelayMs, DoH: st.DoH}); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.last.Current = r.FormValue("mode")
+	res := s.last
+	s.mu.Unlock()
+	settings := settingsView(s.b.State())
+	settings.OOB = true
+	return templ.Join(views.ResultsView(res), views.SettingsForm(settings)), nil
+}
+
+// ---- client side: used by other fdpi processes ------------------------------
 
 func call(addr, token, path string) (*http.Response, error) {
 	req, err := http.NewRequest(http.MethodPost, "http://"+addr+path, nil)
@@ -331,7 +400,8 @@ func RequestQuit(addr, token string) error {
 	return resp.Body.Close()
 }
 
-// RequestOpenURL asks the running fdpi for a one-time link that opens a new window.
+// RequestOpenURL asks the running fdpi for a one-time link that opens a new
+// window.
 func RequestOpenURL(addr, token string) (string, error) {
 	resp, err := call(addr, token, "/api/open-url")
 	if err != nil {

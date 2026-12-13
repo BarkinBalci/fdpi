@@ -3,6 +3,8 @@
 package install
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +15,19 @@ import (
 const (
 	AppName    = "fdpi"
 	ProjectURL = "https://github.com/BarkinBalci/fdpi"
-	// MutexName is held by the running app, so others can tell it's up.
-	MutexName = "fdpi-running"
 )
+
+// InstanceName names the lock the running app holds, so others can tell
+// it's up. A development copy with its own FDPI_HOME gets its own lock, so
+// it never mistakes a real install for itself (or the other way round).
+func InstanceName() string {
+	home := os.Getenv("FDPI_HOME")
+	if home == "" {
+		return "fdpi-running"
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(home))))
+	return "fdpi-running-" + hex.EncodeToString(sum[:6])
+}
 
 // Paths are where an installed fdpi keeps its files.
 type Paths struct {

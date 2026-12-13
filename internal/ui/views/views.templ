@@ -1,0 +1,157 @@
+package views
+
+templ document(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<meta name="referrer" content="no-referrer"/>
+			<title>{ title }</title>
+			<link rel="icon" href="/favicon.ico"/>
+			<link rel="stylesheet" href="/static/app.css"/>
+			<script src="/static/vendor/htmx.min.js" defer></script>
+			<script src="/static/app.js" defer></script>
+		</head>
+		<body>
+			{ children... }
+		</body>
+	</html>
+}
+
+templ Index(p Page) {
+	@document("fdpi") {
+		<main>
+			<header class="top">
+				<img src="/icon.png" alt="" width="28" height="28"/>
+				<h1>fdpi</h1>
+				<span class="muted small">{ p.Version }</span>
+			</header>
+			@StatusCard(p.Status)
+			<section class="card">
+				<form class="row" hx-post="/test" hx-target="#results" hx-swap="outerHTML" hx-disabled-elt="find button">
+					<input name="host" type="text" placeholder="Test a site" required autocomplete="off" spellcheck="false" aria-label="Site to test"/>
+					<button class="primary" type="submit">Test</button>
+				</form>
+				@ResultsView(Results{})
+			</section>
+			<details class="card">
+				<summary>Settings</summary>
+				@SettingsForm(p.Settings)
+			</details>
+			<details class="card">
+				<summary>Recent</summary>
+				@RecentList(p.Recent)
+			</details>
+			<footer class="row">
+				<button type="button" class="link" hx-post="/log" hx-swap="none">Log</button>
+				<span class="grow"></span>
+				<button type="button" class="link" hx-post="/quit" hx-confirm="Quit fdpi?" hx-target="body">Quit</button>
+				if p.Settings.Installed {
+					<button type="button" class="link danger" hx-post="/uninstall" hx-confirm="Uninstall fdpi?" hx-target="body">Uninstall</button>
+				}
+			</footer>
+		</main>
+	}
+}
+
+templ StatusCard(s Status) {
+	<section id="status" class={ "card", "status", templ.KV("on", !s.Paused) } hx-get="/status" hx-trigger="every 2s" hx-swap="outerHTML">
+		<span class="dot"></span>
+		<div class="grow">
+			<h2>{ statusTitle(s) }</h2>
+			<p class="muted small">{ connections(s.Total) }</p>
+		</div>
+		<button type="button" class={ templ.KV("primary", s.Paused) } hx-post="/pause" hx-vals={ pauseVals(s) } hx-target="#status" hx-swap="outerHTML">{ pauseLabel(s) }</button>
+	</section>
+}
+
+templ ResultsView(r Results) {
+	<div id="results">
+		if r.Err != "" {
+			<p class="bad small">{ r.Err }</p>
+		} else if len(r.Rows) > 0 {
+			<p>{ Summary(r) }</p>
+			<table class="results">
+				for _, row := range r.Rows {
+					<tr>
+						<td>{ ModeLabel(row.Mode) }</td>
+						<td class={ templ.KV("ok", row.OK), templ.KV("bad", !row.OK) }>{ resultText(row) }</td>
+						<td class="right">
+							if row.Mode == r.Current {
+								<span class="muted small">current</span>
+							} else if row.OK && row.Mode != "none" {
+								<button type="button" class="small" hx-post="/mode" hx-vals={ modeVals(row.Mode) } hx-target="#results" hx-swap="outerHTML">Use</button>
+							}
+						</td>
+					</tr>
+				}
+			</table>
+		}
+	</div>
+}
+
+templ SettingsForm(s Settings) {
+	<form id="settings" class="settings" hx-post="/settings" hx-target="this" hx-swap="outerHTML" { oobAttrs(s.OOB)... }>
+		<label for="mode">Method</label>
+		<select id="mode" name="mode">
+			for _, m := range Modes {
+				<option value={ m } selected?={ m == s.Mode }>{ ModeLabel(m) }</option>
+			}
+		</select>
+		<label for="delay">Delay</label>
+		<span><input id="delay" name="delayMs" type="number" min="0" max="1000" value={ s.DelayMs }/> <span class="muted">ms</span></span>
+		<label for="dns">DNS</label>
+		<span>
+			<select id="dns" name="dns">
+				for _, d := range DNSPresets {
+					<option value={ d.URL } selected?={ d.URL == s.DoH }>{ d.Label }</option>
+				}
+				<option value="custom" selected?={ !IsPreset(s.DoH) }>Custom</option>
+			</select>
+			<input id="dns-custom" name="dnsCustom" type="url" placeholder="https://…/dns-query" value={ customDNS(s.DoH) } aria-label="Custom DNS-over-HTTPS URL"/>
+		</span>
+		if s.Installed {
+			<label for="autostart">Start at sign-in</label>
+			<span><input id="autostart" name="autostart" type="checkbox" checked?={ s.Autostart }/></span>
+		}
+		<span></span>
+		<span class="row">
+			<button class="primary" type="submit">Save</button>
+			if s.Message != "" {
+				<span class={ "small", templ.KV("bad", s.Failed), templ.KV("muted", !s.Failed) } role="status">{ s.Message }</span>
+			}
+		</span>
+	</form>
+}
+
+templ RecentList(r Recent) {
+	<div id="recent" hx-get="/recent" hx-trigger="every 3s" hx-swap="outerHTML">
+		if len(r.Events) == 0 {
+			<p class="muted small">Nothing yet.</p>
+		} else {
+			<ul class="recent">
+				for _, e := range r.Events {
+					<li>
+						<span class={ "host", templ.KV("bad", e.Failed) }>{ e.Host }</span>
+						<span class="muted">{ e.Time }</span>
+					</li>
+				}
+			</ul>
+			<button type="button" class="link small" hx-post="/recent/clear" hx-target="#recent" hx-swap="outerHTML">Clear</button>
+		}
+	</div>
+}
+
+templ Message(text string) {
+	<main class="message">
+		<p>{ text }</p>
+	</main>
+}
+
+templ Locked() {
+	@document("fdpi") {
+		@Message("Open fdpi from its tray icon.")
+	}
+}

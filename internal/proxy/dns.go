@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Resolver turns hostnames into IP addresses.
@@ -26,10 +28,9 @@ func (SystemResolver) Lookup(ctx context.Context, host string) ([]net.IP, error)
 	return net.DefaultResolver.LookupIP(ctx, "ip", host)
 }
 
-// DoHResolver resolves names over DNS-over-HTTPS (RFC 8484, wire format),
-// so the ISP cannot read or tamper with DNS answers. Use an IP-address URL
-// (like https://1.1.1.1/dns-query) so resolving the resolver needs no DNS
-// and no SNI is sent.
+// DoHResolver resolves names over DNS-over-HTTPS (RFC 8484), so the network
+// can't read or fake DNS answers. Use an IP-address URL (like
+// https://1.1.1.1/dns-query) so reaching the resolver needs no DNS itself.
 type DoHResolver struct {
 	URL    string
 	client *http.Client
@@ -68,24 +69,21 @@ func (r *DoHResolver) Lookup(ctx context.Context, host string) ([]net.IP, error)
 	}
 	r.mu.Unlock()
 
-	// Ask for A and AAAA in parallel; prefer IPv4 first (more often routable).
+	// Ask for IPv4 and IPv6 at the same time.
 	type result struct {
 		ips []net.IP
 		ttl uint32
 		err error
 	}
 	ch4, ch6 := make(chan result, 1), make(chan result, 1)
-	go func() { ips, ttl, err := r.query(ctx, host, 1); ch4 <- result{ips, ttl, err} }()
-	go func() { ips, ttl, err := r.query(ctx, host, 28); ch6 <- result{ips, ttl, err} }()
+	go func() { ips, ttl, err := r.query(ctx, host, dnsmessage.TypeA); ch4 <- result{ips, ttl, err} }()
+	go func() { ips, ttl, err := r.query(ctx, host, dnsmessage.TypeAAAA); ch6 <- result{ips, ttl, err} }()
 	a, aaaa := <-ch4, <-ch6
 
 	ips := append(a.ips, aaaa.ips...)
 	if len(ips) == 0 {
-		if a.err != nil {
-			return nil, a.err
-		}
-		if aaaa.err != nil {
-			return nil, aaaa.err
+		if err := errors.Join(a.err, aaaa.err); err != nil {
+			return nil, err
 		}
 		return nil, fmt.Errorf("no addresses for %s", host)
 	}
@@ -100,7 +98,7 @@ func (r *DoHResolver) Lookup(ctx context.Context, host string) ([]net.IP, error)
 	return ips, nil
 }
 
-func (r *DoHResolver) query(ctx context.Context, host string, qtype uint16) ([]net.IP, uint32, error) {
+func (r *DoHResolver) query(ctx context.Context, host string, qtype dnsmessage.Type) ([]net.IP, uint32, error) {
 	msg, id, err := buildQuery(host, qtype)
 	if err != nil {
 		return nil, 0, err
@@ -117,7 +115,7 @@ func (r *DoHResolver) query(ctx context.Context, host string, qtype uint16) ([]n
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("DoH server returned %s", resp.Status)
+		return nil, 0, fmt.Errorf("DNS server returned %s", resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
@@ -126,87 +124,77 @@ func (r *DoHResolver) query(ctx context.Context, host string, qtype uint16) ([]n
 	return parseAnswer(body, id, qtype)
 }
 
-func buildQuery(host string, qtype uint16) ([]byte, uint16, error) {
+func buildQuery(host string, qtype dnsmessage.Type) ([]byte, uint16, error) {
+	name, err := dnsmessage.NewName(strings.TrimSuffix(host, ".") + ".")
+	if err != nil {
+		return nil, 0, fmt.Errorf("bad hostname %q: %w", host, err)
+	}
 	var idb [2]byte
 	rand.Read(idb[:])
 	id := binary.BigEndian.Uint16(idb[:])
-	b := binary.BigEndian.AppendUint16(nil, id)
-	b = append(b, 0x01, 0x00)             // flags: recursion desired
-	b = append(b, 0, 1, 0, 0, 0, 0, 0, 0) // 1 question
-	for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
-		if len(label) == 0 || len(label) > 63 {
-			return nil, 0, fmt.Errorf("bad hostname %q", host)
-		}
-		b = append(b, byte(len(label)))
-		b = append(b, label...)
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id, RecursionDesired: true})
+	b.EnableCompression()
+	if err := b.StartQuestions(); err != nil {
+		return nil, 0, err
 	}
-	b = append(b, 0)
-	b = binary.BigEndian.AppendUint16(b, qtype)
-	b = binary.BigEndian.AppendUint16(b, 1) // class IN
-	return b, id, nil
+	if err := b.Question(dnsmessage.Question{Name: name, Type: qtype, Class: dnsmessage.ClassINET}); err != nil {
+		return nil, 0, err
+	}
+	msg, err := b.Finish()
+	return msg, id, err
 }
 
-// skipName advances past a (possibly compressed) DNS name.
-func skipName(m []byte, p int) (int, error) {
-	for {
-		if p >= len(m) {
-			return 0, errors.New("truncated name")
-		}
-		l := int(m[p])
-		switch {
-		case l == 0:
-			return p + 1, nil
-		case l&0xC0 == 0xC0:
-			return p + 2, nil // pointer ends the name
-		default:
-			p += 1 + l
-		}
+// parseAnswer returns the addresses of type qtype in a DNS response, and the
+// shortest TTL among them.
+func parseAnswer(m []byte, id uint16, qtype dnsmessage.Type) ([]net.IP, uint32, error) {
+	var p dnsmessage.Parser
+	h, err := p.Start(m)
+	if err != nil {
+		return nil, 0, err
 	}
-}
-
-func parseAnswer(m []byte, id, qtype uint16) ([]net.IP, uint32, error) {
-	if len(m) < 12 {
-		return nil, 0, errors.New("short DNS response")
+	if h.ID != id || !h.Response {
+		return nil, 0, errors.New("unexpected DNS response")
 	}
-	if binary.BigEndian.Uint16(m) != id {
-		return nil, 0, errors.New("DNS id mismatch")
+	if h.RCode != dnsmessage.RCodeSuccess && h.RCode != dnsmessage.RCodeNameError {
+		return nil, 0, fmt.Errorf("DNS error: %v", h.RCode)
 	}
-	if rcode := m[3] & 0x0F; rcode != 0 && rcode != 3 { // 3 = NXDOMAIN
-		return nil, 0, fmt.Errorf("DNS error rcode %d", rcode)
-	}
-	qd := int(binary.BigEndian.Uint16(m[4:]))
-	an := int(binary.BigEndian.Uint16(m[6:]))
-	p := 12
-	var err error
-	for range qd {
-		if p, err = skipName(m, p); err != nil {
-			return nil, 0, err
-		}
-		p += 4
+	if err := p.SkipAllQuestions(); err != nil {
+		return nil, 0, err
 	}
 	var ips []net.IP
 	var ttl uint32
-	for range an {
-		if p, err = skipName(m, p); err != nil {
+	for {
+		ah, err := p.AnswerHeader()
+		if errors.Is(err, dnsmessage.ErrSectionDone) {
+			break
+		}
+		if err != nil {
 			return nil, 0, err
 		}
-		if p+10 > len(m) {
-			return nil, 0, errors.New("truncated answer")
-		}
-		typ := binary.BigEndian.Uint16(m[p:])
-		t := binary.BigEndian.Uint32(m[p+4:])
-		rdlen := int(binary.BigEndian.Uint16(m[p+8:]))
-		p += 10
-		if p+rdlen > len(m) {
-			return nil, 0, errors.New("truncated rdata")
-		}
-		if typ == qtype && (rdlen == 4 || rdlen == 16) {
-			ips = append(ips, net.IP(bytes.Clone(m[p:p+rdlen])))
-			if ttl == 0 || t < ttl {
-				ttl = t
+		var ip net.IP
+		switch {
+		case ah.Type == qtype && qtype == dnsmessage.TypeA:
+			r, err := p.AResource()
+			if err != nil {
+				return nil, 0, err
 			}
+			ip = net.IP(r.A[:])
+		case ah.Type == qtype && qtype == dnsmessage.TypeAAAA:
+			r, err := p.AAAAResource()
+			if err != nil {
+				return nil, 0, err
+			}
+			ip = net.IP(r.AAAA[:])
+		default: // e.g. a CNAME on the way to the address
+			if err := p.SkipAnswer(); err != nil {
+				return nil, 0, err
+			}
+			continue
 		}
-		p += rdlen
+		ips = append(ips, ip)
+		if ttl == 0 || ah.TTL < ttl {
+			ttl = ah.TTL
+		}
 	}
 	return ips, ttl, nil
 }

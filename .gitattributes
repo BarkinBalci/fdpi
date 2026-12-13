@@ -1,0 +1,4 @@
+# LF everywhere, so generated files compare equal on Windows runners too.
+* text=auto eol=lf
+*.exe binary
+*.ico binary

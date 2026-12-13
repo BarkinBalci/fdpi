@@ -25,9 +25,7 @@ import (
 // version is set by the release build.
 var version = "dev"
 
-const usage = `fdpi gets around internet blocking that reads site names.
-
-Double-click fdpi.exe to install it. Or, from a terminal:
+const usage = `fdpi: get around SNI-based blocking.
 
   fdpi install              install for this user and start it
   fdpi uninstall [--quiet]  remove it from this computer
@@ -81,47 +79,35 @@ func doubleClicked() error {
 	}
 	installed, ok := install.Installed()
 	if !ok {
-		if platform.Ask("Install fdpi", fmt.Sprintf(
-			"Install fdpi %s?\n\n"+
-				"fdpi helps you reach sites that are blocked by reading their names from your connections. It will:\n\n"+
-				"•  start automatically when you sign in\n"+
-				"•  set Windows to send browser traffic through it (on this computer only)\n\n"+
-				"No admin rights needed. You can pause or uninstall it at any time.", version)) {
+		if platform.Ask("fdpi", "Install fdpi "+version+"?") {
 			return installWithDialogs()
 		}
 		return nil
 	}
-
-	action := "update fdpi to " + version
+	update := "Update to " + version
 	if installed == version {
-		action = "reinstall fdpi " + version
+		update = "Reinstall"
 	}
-	switch platform.AskYesNoCancel("fdpi", fmt.Sprintf(
-		"fdpi %s is installed on this computer.\n\n"+
-			"Yes:  %s\n"+
-			"No:  uninstall fdpi\n"+
-			"Cancel:  do nothing", installed, action)) {
+	switch platform.AskYesNoCancel("fdpi", fmt.Sprintf("fdpi %s is installed.\n\nYes: %s\nNo: Uninstall", installed, update)) {
 	case platform.AnswerYes:
 		return installWithDialogs()
 	case platform.AnswerNo:
-		if !platform.Ask("Uninstall fdpi", "Remove fdpi from this computer? Windows goes back to a direct connection.") {
-			return nil
-		}
 		if err := install.Uninstall(); err != nil {
-			platform.Error("fdpi", "Uninstall didn't finish:\n\n"+err.Error())
+			platform.Error("fdpi", "Uninstall failed: "+err.Error())
 			return err
 		}
-		platform.Info("fdpi", "fdpi was removed from this computer.")
+		platform.Info("fdpi", "fdpi was uninstalled.")
 	}
 	return nil
 }
 
+// installWithDialogs installs and reports only failures: on success the
+// fdpi window opening is the confirmation.
 func installWithDialogs() error {
 	if err := install.Install(version); err != nil {
-		platform.Error("fdpi", "fdpi couldn't be installed:\n\n"+err.Error())
+		platform.Error("fdpi", "Install failed: "+err.Error())
 		return err
 	}
-	platform.Info("fdpi is installed", "fdpi is running. Its icon is next to the clock: you may need to click the ^ arrow to see it.\n\nClick the icon to open fdpi.")
 	return nil
 }
 
@@ -165,9 +151,9 @@ func uninstallCmd(args []string) error {
 	}
 	switch {
 	case err != nil && !*quiet:
-		platform.Error("fdpi", "Uninstall didn't finish:\n\n"+err.Error())
+		platform.Error("fdpi", "Uninstall failed: "+err.Error())
 	case err == nil && !*quiet:
-		platform.Info("fdpi", "fdpi was removed from this computer.")
+		platform.Info("fdpi", "fdpi was uninstalled.")
 	}
 	if err == nil {
 		fmt.Println("fdpi uninstalled.")

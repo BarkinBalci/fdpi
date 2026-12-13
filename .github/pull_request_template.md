@@ -5,6 +5,6 @@
 ## Checklist
 
 - [ ] `gofmt -l .`, `go vet ./...` and `go test ./...` pass
-- [ ] No new dependencies, no cgo
+- [ ] No cgo; any new dependency is well known and discussed first
 - [ ] README is updated if behaviour changed
 - [ ] The title is a [Conventional Commit](https://github.com/BarkinBalci/fdpi/blob/main/CONTRIBUTING.md#commit-messages)
