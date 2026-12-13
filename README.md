@@ -5,7 +5,7 @@
   <img alt="fdpi" src="docs/images/logo-light.svg" width="240">
 </picture>
 
-<p><b>F</b>*** <b>D</b>eep <b>P</b>acket <b>I</b>nspection. Yes, really.</p>
+<p><b>F</b>*** <b>D</b>eep <b>P</b>acket <b>I</b>nspection.</p>
 
 <p>Gets you past censorship that blocks sites by reading their names from your connections.</p>
 
