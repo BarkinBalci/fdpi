@@ -256,6 +256,10 @@ func InstanceRunning(name string) bool {
 // AttachParentConsole lets a windowless build print to the terminal it was
 // started from. It does nothing when there is no such terminal.
 func AttachParentConsole() {
+	// Output already redirected to a file or pipe: leave it there.
+	if h, err := windows.GetStdHandle(windows.STD_OUTPUT_HANDLE); err == nil && h != 0 && h != windows.InvalidHandle {
+		return
+	}
 	const attachParent = ^uintptr(0) // ATTACH_PARENT_PROCESS (-1)
 	if r, _, _ := procAttachConsole.Call(attachParent); r == 0 {
 		return

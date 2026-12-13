@@ -50,9 +50,10 @@ jobs:
         run: |
           go mod tidy -diff
           (cd tools && go mod tidy -diff)
-      - name: templ generate is up to date
+      - name: generated code and resources are up to date
         run: |
           go tool -modfile=tools/go.mod templ generate
+          go generate ./cmd/fdpi
           git status --porcelain
           test -z "$(git status --porcelain)"
       - name: known vulnerabilities (Windows build)

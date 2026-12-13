@@ -20,6 +20,12 @@ You need Go at the version in `go.mod`. The control page uses [templ](https://te
 go tool -modfile=tools/go.mod templ generate
 ```
 
+The exe's icon and manifest are generated from `internal/icon` into `cmd/fdpi/*.syso` with [go-winres](https://github.com/tc-hib/go-winres), a build-time tool only. After changing the icon:
+
+```powershell
+go generate ./cmd/fdpi
+```
+
 Before you push, run the same checks as CI:
 
 ```powershell
