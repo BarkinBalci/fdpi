@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fdpi</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="top">
+    <img src="/icon.png" alt="" width="32" height="32">
+    <h1>fdpi</h1>
+    <span class="pill" id="version"></span>
+  </header>
+
+  <section class="card status" id="status-card" aria-live="polite">
+    <div class="status-row">
+      <span class="dot" id="status-dot"></span>
+      <div class="status-text">
+        <h2 id="status-title">Connecting…</h2>
+        <p id="status-detail" class="muted"></p>
+      </div>
+      <button id="pause-btn" class="primary" type="button" disabled>Pause</button>
+    </div>
+    <p class="stats muted" id="stats"></p>
+  </section>
+
+  <section class="card">
+    <h2>Test a site</h2>
+    <p class="muted">Check whether a blocked site gets through, and which method works best on your network.</p>
+    <form id="test-form" class="row">
+      <input id="test-host" type="text" placeholder="blocked-site.com" autocomplete="off" spellcheck="false" aria-label="Site to test">
+      <button class="primary" type="submit" id="test-btn">Test</button>
+    </form>
+    <div id="test-out" hidden>
+      <p id="test-summary"></p>
+      <table class="results">
+        <thead><tr><th>Method</th><th>Result</th><th>Time</th><th></th></tr></thead>
+        <tbody id="test-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Settings</h2>
+    <form id="settings-form" class="settings">
+      <label for="mode">Method</label>
+      <div>
+        <select id="mode">
+          <option value="both">Both (recommended)</option>
+          <option value="tlsrec">Split TLS records</option>
+          <option value="tcp">Split TCP packets</option>
+          <option value="none">Off: pass traffic through unchanged</option>
+        </select>
+        <p class="hint muted" id="mode-hint"></p>
+      </div>
+
+      <label for="delay">Packet delay</label>
+      <div>
+        <input id="delay" type="number" min="0" max="1000" step="1"> <span class="muted">ms</span>
+        <p class="hint muted">Pause between split packets. Raise it (e.g. 50) if splitting TCP packets doesn't work.</p>
+      </div>
+
+      <label for="dns">DNS server</label>
+      <div>
+        <select id="dns">
+          <option value="https://1.1.1.1/dns-query">Cloudflare (1.1.1.1), encrypted</option>
+          <option value="https://8.8.8.8/dns-query">Google (8.8.8.8), encrypted</option>
+          <option value="https://9.9.9.9/dns-query">Quad9 (9.9.9.9), encrypted</option>
+          <option value="">Windows default (not encrypted)</option>
+          <option value="custom">Custom…</option>
+        </select>
+        <input id="dns-custom" type="url" placeholder="https://…/dns-query" hidden aria-label="Custom DNS-over-HTTPS address">
+        <p class="hint muted">Encrypted DNS stops your provider from faking answers to block sites.</p>
+      </div>
+
+      <div></div>
+      <div class="row">
+        <button class="primary" type="submit" id="save-btn">Save</button>
+        <span id="save-msg" class="muted" role="status"></span>
+      </div>
+    </form>
+    <label class="check"><input type="checkbox" id="autostart"> Start fdpi when I sign in</label>
+  </section>
+
+  <section class="card">
+    <div class="row between">
+      <h2>Recent connections</h2>
+      <button id="clear-btn" type="button" class="ghost">Clear</button>
+    </div>
+    <p class="muted">Kept in memory only, never saved to disk, and gone when fdpi stops.</p>
+    <ul id="recent" class="recent"></ul>
+  </section>
+
+  <footer class="row">
+    <button id="log-btn" type="button" class="ghost">Open log</button>
+    <span class="grow"></span>
+    <button id="quit-btn" type="button" class="ghost">Quit fdpi</button>
+    <button id="uninstall-btn" type="button" class="danger">Uninstall…</button>
+  </footer>
+</main>
+
+<div id="stopped" class="overlay" hidden>
+  <div class="card">
+    <h2 id="stopped-title">fdpi has stopped</h2>
+    <p class="muted" id="stopped-detail">You can close this window.</p>
+  </div>
+</div>
+</body>
+</html>

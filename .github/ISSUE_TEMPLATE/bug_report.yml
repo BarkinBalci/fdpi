@@ -1,0 +1,46 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Don't include anything that could put you at risk, such as your name, exact location or internet provider. A country or region is usually enough.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown next to the name in fdpi's window, or printed by `fdpi version`.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2, x64
+  - type: textarea
+    id: test-results
+    attributes:
+      label: Site test results
+      description: If a site doesn't open, what fdpi's "Test a site" showed for each method.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: Right-click fdpi's icon → Open log. Check it for anything private before pasting.
+      render: text

@@ -1,0 +1,74 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Run by .github/workflows/release.yml. Validate with
+#   go run github.com/goreleaser/goreleaser/v2@<version> check
+# using the GoReleaser version set in that workflow.
+version: 2
+
+project_name: fdpi
+
+builds:
+  - id: fdpi
+    main: ./cmd/fdpi
+    binary: fdpi
+    env:
+      - CGO_ENABLED=0
+    goos: [windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      # -H=windowsgui: no console window when double-clicked or started at sign-in.
+      - -s -w -H=windowsgui -X main.version={{ .Version }}
+    # Reproducible builds.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  # Plain .exe files rather than zips, so people can double-click the download.
+  - id: fdpi
+    ids: [fdpi]
+    formats: [binary]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: git
+  sort: asc
+  # Groups commits by their Conventional Commits prefix (see CONTRIBUTING.md).
+  # The regexps match the commit subject only, so they anchor at its start.
+  groups:
+    - title: Features
+      regexp: '^feat(\([^)]+\))?!?: '
+      order: 0
+    - title: Bug fixes
+      regexp: '^fix(\([^)]+\))?!?: '
+      order: 1
+    - title: Performance
+      regexp: '^perf(\([^)]+\))?!?: '
+      order: 2
+    - title: Documentation
+      regexp: '^docs(\([^)]+\))?!?: '
+      order: 3
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - '^(test|ci|chore|build)(\([^)]+\))?!?: '
+      - '^Merge (pull request|branch) '
+
+release:
+  github:
+    owner: BarkinBalci
+    name: fdpi
+  prerelease: auto
+  footer: |
+    **Verify your download** before running it (see the README):
+
+    ```
+    gh attestation verify fdpi_{{ .Version }}_windows_amd64.exe --repo BarkinBalci/fdpi
+    ```
+
+    The files aren't code-signed, so Windows SmartScreen will warn that the publisher is unknown: choose **More info → Run anyway**.
