@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
-  <img alt="fdpi" src="docs/images/logo-light.svg" width="240">
+  <img alt="fdpi" src="docs/images/logo-light.svg" width="200">
 </picture>
 
 <p><b>F</b>*** <b>D</b>eep <b>P</b>acket <b>I</b>nspection.</p>
