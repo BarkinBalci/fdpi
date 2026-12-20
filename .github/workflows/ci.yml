@@ -57,7 +57,11 @@ jobs:
           git status --porcelain
           test -z "$(git status --porcelain)"
       - name: known vulnerabilities (Windows build)
-        run: GOOS=windows go tool -modfile=tools/go.mod govulncheck ./...
+        # Build the tool for this runner first: with GOOS set, go tool would
+        # build a Windows exe that can't run here.
+        run: |
+          go build -modfile=tools/go.mod -o "$RUNNER_TEMP/govulncheck" golang.org/x/vuln/cmd/govulncheck
+          GOOS=windows "$RUNNER_TEMP/govulncheck" ./...
 
   race:
     # The race detector needs cgo, so it runs where a C compiler is at hand,
