@@ -8,6 +8,7 @@
   --line2: #D5D2CA;
   --text: #0E0F12;
   --muted: #5E616B;
+  --chevron: url(chevron-light.svg); /* drawn in --muted */
   --accent: #6A4BF0;
   --on-accent: #FFFFFF;
   --eye: #6A4BF0;
@@ -24,6 +25,7 @@
     --line2: #33363E;
     --text: #EDEDF0;
     --muted: #9A9CA5;
+    --chevron: url(chevron-dark.svg);
     --accent: #8B6CFF;
     --on-accent: #0E0F12;
     --eye: #8B6CFF;
@@ -73,6 +75,14 @@ p { margin: 0; }
 input, select, button { font: inherit; color: inherit; }
 input[type=text], input[type=url], input[type=number], select {
   height: 40px; border-radius: 10px; border: 1px solid var(--line2); background: var(--field); padding: 0 12px; width: 100%;
+}
+/* The native arrow ignores padding and sits against the border. */
+select {
+  appearance: none; padding-right: 36px; cursor: pointer;
+  background-image: var(--chevron);
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  background-repeat: no-repeat;
 }
 button { height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line2); background: transparent; font-weight: 600; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

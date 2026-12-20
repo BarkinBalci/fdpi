@@ -25,11 +25,13 @@ func TestScreens(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	css, err := staticFiles.ReadFile("static/app.css")
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"app.css", "chevron-light.svg", "chevron-dark.svg"} {
+		b, err := staticFiles.ReadFile("static/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, name), b, 0o644)
 	}
-	os.WriteFile(filepath.Join(dir, "app.css"), css, 0o644)
 
 	settings := views.Settings{Mode: "both", DelayMs: 5, DoH: "https://1.1.1.1/dns-query", Autostart: true, UpdateChecks: true, Installed: true}
 	results := views.Results{Host: "blocked.example", Current: "both", Rows: []views.Row{
