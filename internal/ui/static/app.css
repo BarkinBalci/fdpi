@@ -91,6 +91,16 @@ button:disabled { opacity: .5; cursor: default; }
 .results { width: 100%; border-collapse: collapse; margin-top: 6px; }
 .results td { height: 36px; padding: 0 4px; border-top: 1px solid var(--line); white-space: nowrap; }
 .results td:nth-child(2) { width: 100%; white-space: normal; }
+.results .actions button + button { margin-left: 4px; }
+
+.sites { display: flex; flex-direction: column; gap: 10px; }
+.rules { width: 100%; border-collapse: collapse; }
+.rules td { height: 36px; padding: 0 4px; border-top: 1px solid var(--line); white-space: nowrap; }
+.rules td:first-child { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rules tr:first-child td { border-top: 0; }
+.add-site { display: flex; gap: 8px; }
+.add-site select { width: auto; flex: none; }
+.add-site button { height: 40px; }
 
 .settings { display: flex; flex-direction: column; gap: 14px; padding-bottom: 12px; }
 .field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

@@ -34,6 +34,22 @@ func (f *fakeBackend) ApplySettings(u SettingsUpdate) error {
 	f.st.Mode, f.st.DelayMs, f.st.DoH, f.st.UpdateChecks = u.Mode, u.DelayMs, u.DoH, u.UpdateChecks
 	return nil
 }
+func (f *fakeBackend) SetSiteMode(host, mode string) error {
+	if _, err := proxy.ParseMode(mode); mode != "" && err != nil {
+		return err
+	}
+	sites := map[string]string{}
+	for h, m := range f.st.Sites {
+		sites[h] = m
+	}
+	if mode == "" {
+		delete(sites, host)
+	} else {
+		sites[host] = mode
+	}
+	f.st.Sites = sites
+	return nil
+}
 func (f *fakeBackend) TestSite(context.Context, string) []proxy.TestResult {
 	return []proxy.TestResult{
 		{Mode: "none", Err: "connection reset"},
@@ -236,6 +252,46 @@ func TestSiteTestAndUse(t *testing.T) {
 	}
 	if w := do(h, htmxPost("/test", url.Values{"host": {"not a host"}}, c)); !strings.Contains(w.Body.String(), "site name") {
 		t.Fatal("bad host should explain itself")
+	}
+}
+
+func TestSiteExceptions(t *testing.T) {
+	s, b, h := newTest()
+	c := openWindow(t, s, h)
+	if body := do(h, req{method: "GET", path: "/", cookie: c}).Body.String(); !strings.Contains(body, `id="sites"`) || strings.Contains(body, `class="rules"`) {
+		t.Fatal("page should show an empty exceptions card")
+	}
+
+	// From the test results: the site gets its own method, the default stays.
+	do(h, htmxPost("/test", url.Values{"host": {"blocked.example"}}, c))
+	w := do(h, htmxPost("/site", url.Values{"host": {"blocked.example"}, "mode": {"tlsrec"}}, c)).Body.String()
+	if b.st.Sites["blocked.example"] != "tlsrec" || b.st.Mode != "both" {
+		t.Fatalf("site rule not applied: %+v", b.st)
+	}
+	if !strings.Contains(w, "Remove blocked.example") || !strings.Contains(w, "hx-swap-oob") || !strings.Contains(w, "this site") {
+		t.Fatalf("site rule: %s", w)
+	}
+	if strings.Contains(w, "All sites") {
+		t.Fatal("a site with its own method should not offer to change the default")
+	}
+
+	// From the card: a parent domain covers subdomains in test results.
+	do(h, htmxPost("/site", url.Values{"host": {"https://Example.com/x"}, "mode": {"none"}}, c))
+	if b.st.Sites["example.com"] != "none" {
+		t.Fatalf("site not normalized: %v", b.st.Sites)
+	}
+	if w := do(h, htmxPost("/test", url.Values{"host": {"www.example.com"}}, c)).Body.String(); !strings.Contains(w, "this site") {
+		t.Fatalf("subdomain should use its parent's exception: %s", w)
+	}
+
+	do(h, htmxPost("/site", url.Values{"host": {"blocked.example"}, "mode": {""}}, c))
+	if _, ok := b.st.Sites["blocked.example"]; ok {
+		t.Fatal("Remove should drop the exception")
+	}
+	for _, bad := range []url.Values{{"host": {"not a host"}, "mode": {"tcp"}}, {"host": {"ok.example"}, "mode": {"magic"}}} {
+		if w := do(h, htmxPost("/site", bad, c)).Body.String(); !strings.Contains(w, `role="alert"`) {
+			t.Fatalf("bad input %v should explain itself: %s", bad, w)
+		}
 	}
 }
 

@@ -18,7 +18,8 @@
 - Splits the site name across TLS records and TCP packets, so filters can't read it
 - Encrypted DNS, so your provider can't fake answers
 - Test a blocked site and switch to the method that gets through
-- Keeps no list of the sites you visit
+- Site exceptions: give a site its own method, or leave it alone, when it breaks with the method you use everywhere else
+- Keeps no list of the sites you visit, only the exceptions you add
 
 > [!IMPORTANT]
 > fdpi gets you **to** blocked sites. It doesn't make you **anonymous**: your provider still sees which servers you connect to. For that, use [Tor](https://www.torproject.org/) or a VPN you trust.

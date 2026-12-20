@@ -25,6 +25,9 @@ type Config struct {
 	Paused bool   `json:"paused"`
 	// NoUpdateCheck turns off the daily check for a newer release.
 	NoUpdateCheck bool `json:"noUpdateCheck"`
+	// Sites maps a hostname to the mode it uses instead of Mode. Only sites
+	// the user added are kept here, never sites they visited.
+	Sites map[string]string `json:"sites,omitempty"`
 
 	ProxyAddr string `json:"proxyAddr"`
 	UIAddr    string `json:"uiAddr"`
@@ -93,6 +96,14 @@ func (c Config) Validate() error {
 	if _, err := proxy.ParseMode(c.Mode); err != nil {
 		return err
 	}
+	for host, mode := range c.Sites {
+		if h, err := proxy.NormalizeHost(host); err != nil || h != host {
+			return fmt.Errorf("site %q: enter a site name like example.com", host)
+		}
+		if _, err := proxy.ParseMode(mode); err != nil {
+			return fmt.Errorf("site %s: %w", host, err)
+		}
+	}
 	if c.DelayMs < 0 || c.DelayMs > 1000 {
 		return errors.New("delay must be between 0 and 1000 ms")
 	}
@@ -117,7 +128,33 @@ func (c Config) Validate() error {
 // ProxySettings converts the config into what the proxy needs.
 func (c Config) ProxySettings() proxy.Settings {
 	m, _ := proxy.ParseMode(c.Mode)
-	return proxy.Settings{Mode: m, Delay: time.Duration(c.DelayMs) * time.Millisecond}
+	s := proxy.Settings{Mode: m, Delay: time.Duration(c.DelayMs) * time.Millisecond}
+	if len(c.Sites) > 0 {
+		s.Sites = make(map[string]proxy.Mode, len(c.Sites))
+		for host, mode := range c.Sites {
+			s.Sites[host], _ = proxy.ParseMode(mode)
+		}
+	}
+	return s
+}
+
+// WithSite returns a copy of c where host uses mode, or follows Mode again
+// when mode is empty. c itself is left alone.
+func (c Config) WithSite(host, mode string) Config {
+	sites := make(map[string]string, len(c.Sites)+1)
+	for h, m := range c.Sites {
+		sites[h] = m
+	}
+	if mode == "" {
+		delete(sites, host)
+	} else {
+		sites[host] = mode
+	}
+	if len(sites) == 0 {
+		sites = nil
+	}
+	c.Sites = sites
+	return c
 }
 
 // Resolver returns the DNS resolver the config asks for.

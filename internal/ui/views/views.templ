@@ -57,6 +57,7 @@ templ Index(p Page) {
 				@ResultsView(Results{})
 			</section>
 			@SettingsForm(p.Settings)
+			@SitesCard(p.Sites)
 			<footer>
 				<button type="button" class="link" hx-post="/log" hx-swap="none">Log</button>
 				<span class="grow"></span>
@@ -84,7 +85,7 @@ templ StatusCard(s Status) {
 }
 
 templ ResultsView(r Results) {
-	<div id="results">
+	<div id="results" { oobAttrs(r.OOB)... }>
 		if r.Err != "" {
 			<p class="bad small">{ r.Err }</p>
 		} else if len(r.Rows) > 0 {
@@ -93,20 +94,33 @@ templ ResultsView(r Results) {
 				for _, row := range r.Rows {
 					<tr>
 						<td>{ modeName(row.Mode) }</td>
-						<td class={ templ.KV("ok", row.OK), templ.KV("bad", !row.OK) }>{ resultText(row) }</td>
-						<td class="muted small right">{ resultTime(row) }</td>
-						<td class="right">
-							if row.Mode == r.Current {
-								<span class="muted small">current</span>
-							} else if row.OK && row.Mode != "none" {
-								<button type="button" class="small" hx-post="/mode" hx-vals={ modeVals(row.Mode) } hx-target="#results" hx-swap="outerHTML">Use</button>
-							}
-						</td>
+						if !row.OK && row.Mode != r.Current {
+							<td class="bad" colspan="3">{ resultText(row) }</td>
+						} else {
+							<td class={ templ.KV("ok", row.OK), templ.KV("bad", !row.OK) }>{ resultText(row) }</td>
+							<td class="muted small right">{ resultTime(row) }</td>
+							@resultActions(r, row)
+						}
 					</tr>
 				}
 			</table>
 		}
 	</div>
+}
+
+// resultActions is the end of a working (or current) row: what the site
+// uses now, or buttons to switch.
+templ resultActions(r Results, row Row) {
+	<td class="right actions">
+		if row.Mode == r.Current {
+			<span class="muted small">{ currentLabel(r) }</span>
+		} else if row.OK {
+			if offerAllSites(r, row) {
+				<button type="button" class="small" hx-post="/mode" hx-vals={ modeVals(row.Mode) } hx-target="#results" hx-swap="outerHTML">All sites</button>
+			}
+			<button type="button" class="small" hx-post="/site" hx-vals={ siteVals(r.Host, row.Mode) } hx-target="#sites" hx-swap="outerHTML">This site</button>
+		}
+	</td>
 }
 
 // infoLabel is a setting's name with an ⓘ that explains it on hover or
@@ -170,6 +184,37 @@ templ SettingsForm(s Settings) {
 			<p class="bad small" role="alert">{ s.Err }</p>
 		}
 	</form>
+}
+
+templ SitesCard(s Sites) {
+	<section id="sites" class="card sites">
+		@infoLabel("Site exceptions", "sites", "")
+		if len(s.Rules) > 0 {
+			<table class="rules">
+				for _, rule := range s.Rules {
+					<tr>
+						<td>{ rule.Host }</td>
+						<td class="muted">{ modeName(rule.Mode) }</td>
+						<td class="right">
+							<button type="button" class="small" hx-post="/site" hx-vals={ siteVals(rule.Host, "") } hx-target="#sites" hx-swap="outerHTML" aria-label={ "Remove " + rule.Host }>Remove</button>
+						</td>
+					</tr>
+				}
+			</table>
+		}
+		<form class="add-site" hx-post="/site" hx-target="#sites" hx-swap="outerHTML">
+			<input name="host" type="text" placeholder="example.com" required autocomplete="off" spellcheck="false" aria-label="Site"/>
+			<select name="mode" aria-label="Method for this site">
+				for _, m := range SiteModes {
+					<option value={ m }>{ modeName(m) }</option>
+				}
+			</select>
+			<button type="submit">Add</button>
+		</form>
+		if s.Err != "" {
+			<p class="bad small" role="alert">{ s.Err }</p>
+		}
+	</section>
 }
 
 templ Message(text string) {

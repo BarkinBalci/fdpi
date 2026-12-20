@@ -19,6 +19,9 @@ import (
 type Settings struct {
 	Mode  Mode
 	Delay time.Duration
+	// Sites gives some sites their own mode, overriding Mode. Treat it as
+	// read-only: replace the whole map to change it.
+	Sites map[string]Mode
 }
 
 // Proxy is an HTTP proxy (CONNECT and plain HTTP) that fragments the first
@@ -122,7 +125,7 @@ func (p *Proxy) handleConnect(c net.Conn, br *bufio.Reader, req *http.Request) {
 	first, isTLS, err := readTLSRecord(br)
 	if len(first) > 0 {
 		if isTLS {
-			sni, werr := sendClientHello(up, first, s.Mode, s.Delay)
+			sni, werr := sendClientHello(up, first, s.ModeFor(hostOnly(req.Host)), s.Delay)
 			p.logf("CONNECT %s sni=%q", req.Host, sni)
 			if werr != nil {
 				return
@@ -163,7 +166,7 @@ func (p *Proxy) handleHTTP(c net.Conn, req *http.Request) {
 	req.Header.Del("Proxy-Authorization")
 	req.Close = true // one request per connection keeps this simple
 	w := io.Writer(up)
-	if s := p.Settings(); s.Mode != ModeNone {
+	if s := p.Settings(); s.ModeFor(hostOnly(hostport)) != ModeNone {
 		w = &hostSplitWriter{c: up, delay: s.Delay}
 	}
 	if err := req.Write(w); err != nil {
