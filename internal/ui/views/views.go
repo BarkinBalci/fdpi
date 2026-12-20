@@ -13,6 +13,40 @@ type Page struct {
 	Version  string
 	Status   Status
 	Settings Settings
+	Sites    Sites
+}
+
+// Sites is the site exceptions card.
+type Sites struct {
+	Rules []SiteRule // sorted by host
+	Err   string     // why the last change wasn't saved
+}
+
+type SiteRule struct{ Host, Mode string }
+
+// SiteModes in the order the exceptions card offers them: leaving a site
+// alone is the most common exception.
+var SiteModes = []string{"none", "tcp", "tlsrec", "both"}
+
+func siteVals(host, mode string) string {
+	b, _ := json.Marshal(map[string]string{"host": host, "mode": mode})
+	return string(b)
+}
+
+// offerAllSites says whether a working method can become the default from
+// the test results. Not for a site with its own exception: it would ignore
+// the new default.
+func offerAllSites(r Results, row Row) bool {
+	return row.Mode != "none" && r.Rule == ""
+}
+
+// currentLabel marks the method a tested site uses now, saying when an
+// exception chose it.
+func currentLabel(r Results) string {
+	if r.Rule != "" {
+		return "this site"
+	}
+	return "current"
 }
 
 type Status struct {
@@ -36,8 +70,10 @@ type Settings struct {
 type Results struct {
 	Host    string
 	Rows    []Row
-	Current string // the method in use
+	Current string // the method this site uses now
+	Rule    string // the site exception that sets Current, if any
 	Err     string
+	OOB     bool // render as an htmx out-of-band swap
 }
 
 type Row struct {
@@ -108,6 +144,7 @@ var tips = map[string]string{
 	"method": "How fdpi splits the site name. If a site stays blocked, try another.",
 	"delay":  "Pause between split packets. Raise it if TCP doesn't work.",
 	"dns":    "Encrypted DNS stops your provider faking answers to block sites.",
+	"sites":  "These sites use their own method instead of the one above. example.com also covers its subdomains.",
 }
 
 func statusTitle(s Status) string {

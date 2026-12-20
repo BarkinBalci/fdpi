@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +44,7 @@ type State struct {
 	Version      string
 	Paused       bool
 	Mode         string
+	Sites        map[string]string // site exceptions: hostname → mode; read-only
 	DelayMs      int
 	DoH          string
 	Autostart    bool
@@ -65,6 +67,8 @@ type Backend interface {
 	State() State
 	SetPaused(bool) error
 	ApplySettings(SettingsUpdate) error
+	// SetSiteMode gives host its own mode; an empty mode removes it.
+	SetSiteMode(host, mode string) error
 	SetAutostart(bool) error
 	TestSite(ctx context.Context, host string) []proxy.TestResult
 	OpenLog() error
@@ -165,6 +169,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /settings", s.part(s.handleSettings))
 	mux.HandleFunc("POST /test", s.part(s.handleTest))
 	mux.HandleFunc("POST /mode", s.part(s.handleUseMode))
+	mux.HandleFunc("POST /site", s.part(s.handleSite))
 	mux.HandleFunc("POST /update", s.part(func(r *http.Request) (templ.Component, error) {
 		return templ.NopComponent, s.b.OpenUpdate()
 	}))
@@ -283,7 +288,25 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 func (s *Server) page() views.Page {
 	st := s.b.State()
-	return views.Page{Version: st.Version, Status: statusView(st), Settings: settingsView(st)}
+	return views.Page{Version: st.Version, Status: statusView(st), Settings: settingsView(st), Sites: sitesView(st)}
+}
+
+func sitesView(st State) views.Sites {
+	v := views.Sites{}
+	for host, mode := range st.Sites {
+		v.Rules = append(v.Rules, views.SiteRule{Host: host, Mode: mode})
+	}
+	slices.SortFunc(v.Rules, func(a, b views.SiteRule) int { return strings.Compare(a.Host, b.Host) })
+	return v
+}
+
+// effectiveMode is the mode host gets, and the exception that gives it, if
+// any.
+func effectiveMode(st State, host string) (mode, rule string) {
+	if key, m, ok := proxy.MatchSite(st.Sites, host); ok {
+		return m, key
+	}
+	return st.Mode, ""
 }
 
 func (s *Server) status() views.Status { return statusView(s.b.State()) }
@@ -333,7 +356,8 @@ func (s *Server) handleTest(r *http.Request) (templ.Component, error) {
 	if err != nil {
 		return views.ResultsView(views.Results{Err: err.Error()}), nil
 	}
-	res := views.Results{Host: host, Current: s.b.State().Mode}
+	res := views.Results{Host: host}
+	res.Current, res.Rule = effectiveMode(s.b.State(), host)
 	for _, t := range s.b.TestSite(r.Context(), host) {
 		res.Rows = append(res.Rows, views.Row{Mode: t.Mode, OK: t.OK, Ms: t.Ms, Err: t.Err})
 	}
@@ -350,13 +374,42 @@ func (s *Server) handleUseMode(r *http.Request) (templ.Component, error) {
 	if err := s.b.ApplySettings(SettingsUpdate{Mode: r.FormValue("mode"), DelayMs: st.DelayMs, DoH: st.DoH, UpdateChecks: st.UpdateChecks}); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	s.last.Current = r.FormValue("mode")
-	res := s.last
-	s.mu.Unlock()
-	settings := settingsView(s.b.State())
+	st = s.b.State()
+	res := s.refreshLast(st)
+	settings := settingsView(st)
 	settings.OOB = true
 	return templ.Join(views.ResultsView(res), views.SettingsForm(settings)), nil
+}
+
+// refreshLast updates the latest site test's method in use, after the
+// settings changed, and returns it.
+func (s *Server) refreshLast(st State) views.Results {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last.Host != "" {
+		s.last.Current, s.last.Rule = effectiveMode(st, s.last.Host)
+	}
+	return s.last
+}
+
+// handleSite adds, changes or removes a site exception, from the
+// exceptions card or the test results, and refreshes both.
+func (s *Server) handleSite(r *http.Request) (templ.Component, error) {
+	host, err := proxy.NormalizeHost(r.FormValue("host"))
+	if err == nil {
+		err = s.b.SetSiteMode(host, r.FormValue("mode"))
+	}
+	st := s.b.State()
+	v := sitesView(st)
+	if err != nil {
+		v.Err = err.Error()
+	}
+	res := s.refreshLast(st)
+	if res.Host == "" {
+		return views.SitesCard(v), nil
+	}
+	res.OOB = true
+	return templ.Join(views.SitesCard(v), views.ResultsView(res)), nil
 }
 
 // ---- client side: used by other fdpi processes ------------------------------

@@ -208,6 +208,7 @@ func (a *App) State() ui.State {
 		Version:      a.opts.Version,
 		Paused:       cfg.Paused,
 		Mode:         cfg.Mode,
+		Sites:        cfg.Sites,
 		DelayMs:      cfg.DelayMs,
 		DoH:          cfg.DoH,
 		Autostart:    platform.AutostartEnabled(install.AppName),
@@ -256,6 +257,20 @@ func (a *App) ApplySettings(u ui.SettingsUpdate) error {
 		a.proxy.SetResolver(next.Resolver())
 	}
 	log.Printf("settings: mode=%s delay=%dms dns=%q", next.Mode, next.DelayMs, next.DoH)
+	return nil
+}
+
+func (a *App) SetSiteMode(host, mode string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := a.cfg.WithSite(host, mode)
+	if err := next.Validate(); err != nil {
+		return err
+	}
+	a.cfg = next
+	a.saveLocked()
+	a.proxy.SetSettings(next.ProxySettings())
+	log.Printf("site exceptions: %d", len(next.Sites))
 	return nil
 }
 
