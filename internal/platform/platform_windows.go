@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -20,6 +21,11 @@ var (
 	procSetProcessDpiAwarenessContext = windows.NewLazySystemDLL("user32.dll").NewProc("SetProcessDpiAwarenessContext")
 	procAttachConsole                 = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
 	procInternetSetOption             = windows.NewLazySystemDLL("wininet.dll").NewProc("InternetSetOptionW")
+	procFindWindowEx                  = windows.NewLazySystemDLL("user32.dll").NewProc("FindWindowExW")
+	procGetWindow                     = windows.NewLazySystemDLL("user32.dll").NewProc("GetWindow")
+	procIsIconic                      = windows.NewLazySystemDLL("user32.dll").NewProc("IsIconic")
+	procShowWindow                    = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow")
+	procSetForegroundWindow           = windows.NewLazySystemDLL("user32.dll").NewProc("SetForegroundWindow")
 )
 
 // Init prepares the process: sharp (not blurry) dialogs and tray icons on
@@ -189,7 +195,8 @@ func ShellOpen(target string) error {
 }
 
 // OpenAppWindow shows url in a plain app-style window (Edge's app mode),
-// falling back to the default browser.
+// falling back to the default browser. If that window is already open, it
+// brings it to the front instead of opening another.
 //
 // The window gets an Edge profile of its own inside fdpi's folder: it opens
 // at fdpi's size instead of whatever size the user's Edge remembers, and
@@ -198,13 +205,59 @@ func OpenAppWindow(url string) error {
 	if edge := edgePath(); edge != "" {
 		args := []string{"--app=" + url, "--window-size=480,800", "--no-first-run", "--no-default-browser-check"}
 		if dir, err := DataDir(); err == nil {
-			args = append(args, "--user-data-dir="+filepath.Join(dir, "window"))
+			profile := filepath.Join(dir, "window")
+			if focusAppWindow(profile) {
+				return nil
+			}
+			args = append(args, "--user-data-dir="+profile)
 		}
 		if err := exec.Command(edge, args...).Start(); err == nil {
 			return nil
 		}
 	}
 	return ShellOpen(url)
+}
+
+// focusAppWindow brings the window of the Edge running on profile to the
+// front, restoring it if minimized, and reports whether there was one.
+func focusAppWindow(profile string) bool {
+	// Chromium's single-instance lock: a message-only window, titled with
+	// the profile's path, in the browser process that owns the profile.
+	const hwndMessage = ^uintptr(2) // HWND_MESSAGE (-3)
+	lock, _, _ := procFindWindowEx.Call(hwndMessage, 0,
+		uintptr(unsafe.Pointer(u16("Chrome_MessageWindow"))), uintptr(unsafe.Pointer(u16(profile))))
+	if lock == 0 {
+		return false
+	}
+	var browser uint32
+	if _, err := windows.GetWindowThreadProcessId(windows.HWND(lock), &browser); err != nil {
+		return false
+	}
+
+	const (
+		gwOwner   = 4
+		swRestore = 9
+	)
+	class := uintptr(unsafe.Pointer(u16("Chrome_WidgetWin_1")))
+	for w := uintptr(0); ; {
+		if w, _, _ = procFindWindowEx.Call(0, w, class, 0); w == 0 {
+			// Edge keeps running for a while after its last window closes.
+			return false
+		}
+		var pid uint32
+		windows.GetWindowThreadProcessId(windows.HWND(w), &pid)
+		if pid != browser || !windows.IsWindowVisible(windows.HWND(w)) {
+			continue
+		}
+		if owner, _, _ := procGetWindow.Call(w, gwOwner); owner != 0 { // menus and popups
+			continue
+		}
+		if minimized, _, _ := procIsIconic.Call(w); minimized != 0 {
+			procShowWindow.Call(w, swRestore)
+		}
+		procSetForegroundWindow.Call(w)
+		return true
+	}
 }
 
 func edgePath() string {
