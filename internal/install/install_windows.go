@@ -134,7 +134,6 @@ func StopRunning() {
 	if platform.TerminateProcessesAt(p.Exe) > 0 && cfgErr == nil {
 		// It couldn't clean up after itself.
 		platform.DisableSystemProxyIfOurs(cfg.ProxyAddr)
-		platform.DisableAppProxy()
 	}
 }
 
@@ -149,7 +148,6 @@ func Uninstall() error {
 	if cfg, err := config.Load(p.Config); err == nil {
 		platform.DisableSystemProxyIfOurs(cfg.ProxyAddr)
 	}
-	platform.DisableAppProxy()
 	platform.RemoveAutostart(AppName)
 	platform.DeleteUserKey(uninstallKey)
 	os.Remove(shortcutPath())

@@ -6,7 +6,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -57,8 +56,6 @@ func main() {
 		err = uninstallCmd(args)
 	case "proxy":
 		err = proxyCmd(args)
-	case "open-link": // internal: how Windows opens Roblox's links while fdpi is on
-		err = openLinkCmd(args)
 	case "version", "--version":
 		fmt.Println("fdpi", version)
 	case "help", "-h", "--help", "/?":
@@ -160,23 +157,6 @@ func uninstallCmd(args []string) error {
 	}
 	if err == nil {
 		fmt.Println("fdpi uninstalled.")
-	}
-	return err
-}
-
-// openLinkCmd opens a Roblox link (see platform.ClaimAppLinks). It works
-// without a running fdpi too: links must never depend on it.
-func openLinkCmd(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: fdpi open-link <type> <link>")
-	}
-	proxyURL := ""
-	if platform.InstanceRunning(install.InstanceName()) {
-		proxyURL = platform.AppProxy()
-	}
-	err := platform.OpenAppLink(args[0], args[1], proxyURL)
-	if err != nil {
-		platform.Error("fdpi", "Can't open Roblox: "+err.Error())
 	}
 	return err
 }

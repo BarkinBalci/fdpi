@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/BarkinBalci/fdpi/internal/config"
 	"github.com/BarkinBalci/fdpi/internal/install"
@@ -44,9 +43,6 @@ type App struct {
 	mu      sync.Mutex
 	cfg     config.Config
 	restore func() // puts the Windows proxy setting back; nil when not set
-	// appProxy is whether programs that ignore the Windows proxy setting
-	// are being sent through fdpi too.
-	appProxy bool
 
 	quitOnce sync.Once
 	done     chan struct{}
@@ -130,7 +126,6 @@ func Run(o Options) error {
 		log.Printf("update available: %s", r.Version)
 		a.tray.SetUpdate(r.Version)
 	})
-	go a.keepAppLinks()
 	log.Printf("running: proxy on %s, control page on %s", cfg.ProxyAddr, cfg.UIAddr)
 
 	if err := a.tray.Run(); err != nil {
@@ -186,14 +181,6 @@ func (a *App) enableSystemProxy() error {
 		return err
 	}
 	a.restore = restore
-	if err := platform.EnableAppProxy(a.cfg.ProxyAddr); err != nil {
-		log.Printf("apps that ignore the Windows proxy setting aren't covered: %v", err)
-		return nil
-	}
-	a.appProxy = true
-	if err := a.claimAppLinks(); err != nil {
-		log.Printf("could not take over Roblox's links: %v", err)
-	}
 	return nil
 }
 
@@ -201,36 +188,6 @@ func (a *App) disableSystemProxy() {
 	if a.restore != nil {
 		a.restore()
 		a.restore = nil
-	}
-	if a.appProxy {
-		platform.DisableAppProxy()
-		a.appProxy = false
-	}
-}
-
-// claimAppLinks must be called with a.mu held, like enableSystemProxy. Only
-// an installed fdpi takes links over: another copy may be moved or deleted.
-func (a *App) claimAppLinks() error {
-	if !a.appProxy || !install.IsInstalledCopy() {
-		return nil
-	}
-	return platform.ClaimAppLinks(a.paths.Exe)
-}
-
-// keepAppLinks takes Roblox's links over again when Roblox is installed or
-// updated while fdpi runs.
-func (a *App) keepAppLinks() {
-	t := time.NewTicker(10 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-a.done:
-			return
-		case <-t.C:
-			a.mu.Lock()
-			a.claimAppLinks()
-			a.mu.Unlock()
-		}
 	}
 }
 
