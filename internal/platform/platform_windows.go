@@ -21,6 +21,7 @@ var (
 	procSetProcessDpiAwarenessContext = windows.NewLazySystemDLL("user32.dll").NewProc("SetProcessDpiAwarenessContext")
 	procAttachConsole                 = windows.NewLazySystemDLL("kernel32.dll").NewProc("AttachConsole")
 	procInternetSetOption             = windows.NewLazySystemDLL("wininet.dll").NewProc("InternetSetOptionW")
+	procSendMessageTimeout            = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
 	procFindWindowEx                  = windows.NewLazySystemDLL("user32.dll").NewProc("FindWindowExW")
 	procGetWindow                     = windows.NewLazySystemDLL("user32.dll").NewProc("GetWindow")
 	procIsIconic                      = windows.NewLazySystemDLL("user32.dll").NewProc("IsIconic")
@@ -83,6 +84,9 @@ func EnableSystemProxy(addr string) (restore func(), err error) {
 		return nil, err
 	}
 	notifyProxyChange()
+	if err := setEnvProxy(addr); err != nil {
+		log.Printf("could not set HTTPS_PROXY: %v", err)
+	}
 
 	return func() {
 		if hadEnable {
@@ -93,6 +97,7 @@ func EnableSystemProxy(addr string) (restore func(), err error) {
 		restoreString("ProxyServer", prevServer, hadServer)
 		restoreString("ProxyOverride", prevOverride, hadOverride)
 		notifyProxyChange()
+		clearEnvProxy(addr)
 	}, nil
 }
 
@@ -111,6 +116,7 @@ func DisableSystemProxyIfOurs(addr string) {
 		SetUserDWORD(inetKey, "ProxyEnable", 0)
 		notifyProxyChange()
 	}
+	clearEnvProxy(addr)
 }
 
 // notifyProxyChange tells running apps (Edge, Chrome, ...) to re-read the
@@ -122,6 +128,53 @@ func notifyProxyChange() {
 	)
 	procInternetSetOption.Call(0, optSettingsChanged, 0, 0)
 	procInternetSetOption.Call(0, optRefresh, 0, 0)
+}
+
+// Some apps, Roblox among them, ignore the Windows proxy setting but read
+// HTTPS_PROXY when they start.
+
+// envKey can't be "Volatile Environment", which would clear itself at
+// sign-out: Explorer doesn't pass changes there on to the apps it starts.
+var envKey = `Environment` // tests use another key
+
+const localAddrs = "localhost,127.0.0.1,::1,.local,.lan,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+// setEnvProxy points HTTPS_PROXY at addr, unless the user has set their own.
+func setEnvProxy(addr string) error {
+	if v, ok := UserString(envKey, "HTTPS_PROXY"); ok && v != "http://"+addr {
+		return nil
+	}
+	if err := SetUserString(envKey, "HTTPS_PROXY", "http://"+addr); err != nil {
+		return err
+	}
+	if _, ok := UserString(envKey, "NO_PROXY"); !ok {
+		SetUserString(envKey, "NO_PROXY", localAddrs)
+	}
+	notifyEnvChange()
+	return nil
+}
+
+func clearEnvProxy(addr string) {
+	if v, _ := UserString(envKey, "HTTPS_PROXY"); v != "http://"+addr {
+		return
+	}
+	DeleteUserValue(envKey, "HTTPS_PROXY")
+	if v, _ := UserString(envKey, "NO_PROXY"); v == localAddrs {
+		DeleteUserValue(envKey, "NO_PROXY")
+	}
+	notifyEnvChange()
+}
+
+// notifyEnvChange makes Explorer re-read the environment it gives new apps.
+func notifyEnvChange() {
+	const (
+		hwndBroadcast   = 0xFFFF
+		wmSettingChange = 0x001A
+		abortIfHung     = 0x0002
+		timeoutMs       = 1000
+	)
+	procSendMessageTimeout.Call(hwndBroadcast, wmSettingChange, 0,
+		uintptr(unsafe.Pointer(u16("Environment"))), abortIfHung, timeoutMs, 0)
 }
 
 // ---- start at sign-in ------------------------------------------------------

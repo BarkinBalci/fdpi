@@ -59,7 +59,9 @@ gh attestation verify fdpi_0.1.0_windows_amd64.exe --repo BarkinBalci/fdpi
 
 - Windows only, for now.
 - Can't get past blocking by IP address, or filters that reassemble packets before reading them.
-- Only covers apps that use the Windows proxy setting. Browsers do; many games don't.
+- Only covers apps that use the Windows proxy setting or `HTTPS_PROXY`. Browsers and Roblox do; many games don't.
+- Apps that read `HTTPS_PROXY` need a restart after you turn fdpi on or quit it. If Roblox's Play button on the website doesn't work, open Roblox from the Start menu.
+- Doesn't cover UDP, which most games use once you're playing.
 - Not code-signed, so SmartScreen warns the first time.
 
 ## Updates

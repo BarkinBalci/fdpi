@@ -42,6 +42,40 @@ func TestRegistryRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEnvProxy(t *testing.T) {
+	old := envKey
+	envKey = testKey + "-env"
+	defer func() { DeleteUserKey(envKey); envKey = old }()
+	const addr, own = "127.0.0.1:8881", "http://proxy.example:3128"
+	check := func(name, want string) {
+		t.Helper()
+		if v, _ := UserString(envKey, name); v != want {
+			t.Errorf("%s = %q, want %q", name, v, want)
+		}
+	}
+
+	for range 2 { // the second run finds what a killed one left behind
+		if err := setEnvProxy(addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("HTTPS_PROXY", "http://"+addr)
+	check("NO_PROXY", localAddrs)
+	clearEnvProxy(addr)
+	check("HTTPS_PROXY", "")
+	check("NO_PROXY", "")
+
+	// The user's own values stay.
+	SetUserString(envKey, "NO_PROXY", "intranet")
+	setEnvProxy(addr)
+	clearEnvProxy(addr)
+	check("NO_PROXY", "intranet")
+	SetUserString(envKey, "HTTPS_PROXY", own)
+	setEnvProxy(addr)
+	clearEnvProxy(addr)
+	check("HTTPS_PROXY", own)
+}
+
 func TestCreateShortcut(t *testing.T) {
 	lnk := filepath.Join(t.TempDir(), "test.lnk")
 	sys, _ := windows.GetSystemDirectory()
