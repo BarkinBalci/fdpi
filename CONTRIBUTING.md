@@ -52,7 +52,7 @@ $env:FDPI_HOME = "$PWD\.fdpi-dev"; $env:FDPI_NO_SYSPROXY = "1"; go run ./cmd/fdp
 | `internal/ui/views` | The page's templ components |
 | `internal/tray` | The icon next to the clock |
 | `internal/install` | Install, update and uninstall |
-| `internal/platform` | Everything OS-specific: proxy setting, start at sign-in, dialogs, registry, single instance |
+| `internal/platform` | Everything OS-specific: proxy settings, Roblox's links, start at sign-in, dialogs, registry, single instance |
 | `internal/config` | The settings file |
 | `internal/update` | The daily check for a newer release (tells the user; never downloads) |
 | `internal/icon` | Draws the blind-eye icon in code |

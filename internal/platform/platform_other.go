@@ -24,6 +24,12 @@ func DataDir() (string, error) {
 func EnableSystemProxy(string) (func(), error) { return nil, ErrUnsupported }
 func DisableSystemProxyIfOurs(string)          {}
 
+func EnableAppProxy(string) error              { return ErrUnsupported }
+func DisableAppProxy()                         {}
+func AppProxy() string                         { return "" }
+func ClaimAppLinks(string) error               { return ErrUnsupported }
+func OpenAppLink(string, string, string) error { return ErrUnsupported }
+
 func SetAutostart(string, string) error { return ErrUnsupported }
 func RemoveAutostart(string) error      { return ErrUnsupported }
 func AutostartEnabled(string) bool      { return false }
